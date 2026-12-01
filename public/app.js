@@ -1,120 +1,532 @@
-const enc = new TextEncoder();
-const STREAM_PTR = 256; // 0x0100
-const DIFF_A_PTR = 1024; // 0x0400
-const DIFF_B_PTR = 1536; // 0x0600
+import { compileWat } from '/lib/wat-compiler.js';
+import {
+  estimateMetrics,
+  generateWatFromSpec,
+  getPreset,
+  runJsReference,
+  WAT_PRESETS,
+} from '/lib/wat-presets.js';
 
-let wasmExports = null;
-let streamTimer = null;
+const SECTION_CLASS_MAP = {
+  0: 'sec-0',
+  1: 'sec-1',
+  2: 'sec-2',
+  3: 'sec-3',
+  5: 'sec-5',
+  7: 'sec-7',
+  10: 'sec-10',
+  11: 'sec-11',
+};
 
-// Conditional Invoker Commands fallback only when browser lacks native commandForElement support.
-if (!("commandForElement" in HTMLButtonElement.prototype)) {
-  document.getElementById("btn-anchor-popover").addEventListener("click", () => {
-    document.getElementById("budget-popover").togglePopover();
-  });
-  document.getElementById("btn-open-modal").addEventListener("click", () => {
-    document.getElementById("wat-modal").showModal();
-  });
-  document.getElementById("btn-close-modal").addEventListener("click", () => {
-    document.getElementById("wat-modal").close();
-  });
-}
+const els = {
+  explainerTrigger: document.getElementById('explainer-trigger'),
+  explainerPopover: document.getElementById('wat-explainer-popover'),
+  presetTabs: document.getElementById('preset-tabs'),
+  synthForm: document.getElementById('synth-form'),
+  specAlgorithm: document.getElementById('spec-algorithm'),
+  specFactor: document.getElementById('spec-factor'),
+  specModulo: document.getElementById('spec-modulo'),
+  activeQuestion: document.getElementById('active-question'),
+  activeSummary: document.getElementById('active-summary'),
+  metricWatSize: document.getElementById('metric-wat-size'),
+  metricWatTokens: document.getElementById('metric-wat-tokens'),
+  metricJsSize: document.getElementById('metric-js-size'),
+  metricJsTokens: document.getElementById('metric-js-tokens'),
+  metricWasmBytes: document.getElementById('metric-wasm-bytes'),
+  metricCompileMs: document.getElementById('metric-compile-ms'),
+  gateCard: document.getElementById('gate-card'),
+  metricGateStatus: document.getElementById('metric-gate-status'),
+  metricGateSub: document.getElementById('metric-gate-sub'),
+  watEditor: document.getElementById('wat-editor'),
+  compileBtn: document.getElementById('compile-btn'),
+  resetBtn: document.getElementById('reset-btn'),
+  compileStatus: document.getElementById('compile-status'),
+  exportPill: document.getElementById('export-pill'),
+  jsOracle: document.getElementById('js-oracle'),
+  gateCountPill: document.getElementById('gate-count-pill'),
+  equivTbody: document.getElementById('equiv-tbody'),
+  raceBtn: document.getElementById('race-btn'),
+  raceBars: document.getElementById('race-bars'),
+  domStage: document.getElementById('dom-bridge-stage'),
+  domCalls: document.getElementById('dom-bridge-calls'),
+  domBars: document.getElementById('dom-bridge-bars'),
+  hexMeta: document.getElementById('hex-meta'),
+  sectionPills: document.getElementById('section-pills'),
+  hexDump: document.getElementById('hex-dump'),
+  edgeMeta: document.getElementById('edge-meta'),
+  edgeJson: document.getElementById('edge-json'),
+};
 
-function formatHexSlice(u8, start, len) {
-  const lines = [];
-  for (let off = start; off < start + len; off += 16) {
-    const slice = u8.subarray(off, off + 16);
-    const hex = Array.from(slice, (b) => b.toString(16).padStart(2, "0")).join(" ");
-    const ascii = Array.from(slice, (b) => (b >= 32 && b < 127 ? String.fromCharCode(b) : ".")).join("");
-    lines.push(`0x${off.toString(16).padStart(4, "0")}: ${hex.padEnd(47, " ")} | ${ascii}`);
-  }
-  return lines.join("\n");
-}
+const state = {
+  mode: 'preset',
+  activeItem: WAT_PRESETS[0],
+  spec: { algorithm: 'sum-squares', factor: 7, modulo: 97 },
+};
 
-function runWasmEvaluation() {
-  if (!wasmExports) return;
-  const mem = new Uint8Array(wasmExports.memory.buffer);
-  const view = new Int32Array(wasmExports.memory.buffer, 0, 5);
-  const textBytes = enc.encode(document.getElementById("stream-input").value).subarray(0, 700);
-  mem.fill(0, STREAM_PTR, STREAM_PTR + 700);
-  mem.set(textBytes, STREAM_PTR);
-
-  wasmExports.analyze_utf8(STREAM_PTR, textBytes.length);
-
-  document.getElementById("m-bytes").textContent = String(view[0]);
-  document.getElementById("m-words").textContent = String(view[1]);
-  document.getElementById("m-lines").textContent = `${view[2]} / ${view[3]}`;
-  document.getElementById("m-hash").textContent = `0x${(view[4] >>> 0).toString(16).padStart(8, "0")}`;
-
-  document.getElementById("mem-hex-pre").textContent =
-    "// Metrics written by analyze_utf8() at 0x0000..0x0013 (little-endian i32):\n" +
-    formatHexSlice(mem, 0, 32) +
-    "\n\n// UTF-8 token bytes written into buffer at 0x0100:\n" +
-    formatHexSlice(mem, STREAM_PTR, 64);
-
-  runPrefixDiff();
-}
-
-function runPrefixDiff() {
-  if (!wasmExports) return;
-  const mem = new Uint8Array(wasmExports.memory.buffer);
-  const aBytes = enc.encode(document.getElementById("diff-a").value).subarray(0, 480);
-  const bBytes = enc.encode(document.getElementById("diff-b").value).subarray(0, 480);
-  mem.set(aBytes, DIFF_A_PTR);
-  mem.set(bBytes, DIFF_B_PTR);
-  const idx = wasmExports.diff_prefix(DIFF_A_PTR, aBytes.length, DIFF_B_PTR, bBytes.length);
-  const el = document.getElementById("diff-result");
-  el.textContent = idx === -1
-    ? "diff_prefix() -> -1 (identical UTF-8 prefixes)"
-    : `diff_prefix() -> byte index ${idx}`;
-  el.className = `badge ${idx === -1 ? "badge-ok" : "badge-warn"}`;
-}
-
-document.getElementById("stream-input").addEventListener("input", runWasmEvaluation);
-document.getElementById("diff-a").addEventListener("input", runPrefixDiff);
-document.getElementById("diff-b").addEventListener("input", runPrefixDiff);
-
-document.getElementById("btn-stream").addEventListener("click", () => {
-  if (streamTimer) clearInterval(streamTimer);
-  const sample =
-    "# Streaming Without Client Frameworks\n" +
-    "Native HTML Declarative Shadow DOM isolates component styling at parse time.\n" +
-    "Invoker Commands (commandfor) wire Popover and Dialog states with zero event glue.\n" +
-    "# Hash & Linear Diffs\n" +
-    "A compact Wasm binary computes FNV-1a checksums and UTF-8 token diffs in-place.";
-  const tokens = sample.split(" ");
-  const box = document.getElementById("stream-input");
-  box.value = "";
-  let i = 0;
-  streamTimer = setInterval(() => {
-    box.value += (i === 0 ? "" : " ") + tokens[i];
-    runWasmEvaluation();
-    i += 1;
-    if (i >= tokens.length) {
-      clearInterval(streamTimer);
-      streamTimer = null;
+// Progressive fallback for Invoker Commands (`commandfor`) in older browsers
+if (
+  els.explainerTrigger &&
+  els.explainerPopover &&
+  !('commandForElement' in HTMLButtonElement.prototype)
+) {
+  els.explainerTrigger.addEventListener('click', () => {
+    if (typeof els.explainerPopover.togglePopover === 'function') {
+      els.explainerPopover.togglePopover();
+    } else {
+      els.explainerPopover.hidden = !els.explainerPopover.hidden;
     }
-  }, 55);
+  });
+}
+
+function createEl(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = String(text);
+  return node;
+}
+
+function clearNode(node) {
+  while (node.firstChild) node.removeChild(node.firstChild);
+}
+
+function setActiveTabButton(presetId) {
+  const buttons = els.presetTabs.querySelectorAll('.tab-btn');
+  for (const btn of buttons) {
+    const match = btn.dataset.presetId === presetId && state.mode === 'preset';
+    btn.classList.toggle('is-active', match);
+    btn.setAttribute('aria-pressed', String(match));
+  }
+}
+
+function loadPreset(presetId) {
+  const preset = getPreset(presetId) || WAT_PRESETS[0];
+  state.mode = 'preset';
+  state.activeItem = preset;
+  setActiveTabButton(preset.id);
+  els.activeQuestion.textContent = preset.question;
+  els.activeSummary.textContent = preset.summary;
+  els.watEditor.value = preset.wat;
+  els.jsOracle.textContent = preset.jsDisplay;
+  els.exportPill.textContent = `export "${preset.exportName}"`;
+  compileAndVerifyAll();
+}
+
+function loadSynthesizedSpec() {
+  state.spec = {
+    algorithm: els.specAlgorithm.value,
+    factor: Number.parseInt(els.specFactor.value, 10) || 7,
+    modulo: Number.parseInt(els.specModulo.value, 10) || 97,
+  };
+  const synth = generateWatFromSpec(state.spec);
+  state.mode = 'synth';
+  state.activeItem = synth;
+  setActiveTabButton(null);
+  els.activeQuestion.textContent =
+    'Can an agent synthesize parameterized .wat from a narrow spec and validate it with a JS oracle?';
+  els.activeSummary.textContent =
+    `Generated \`${synth.spec.algorithm}\` (factor=${synth.spec.factor}, modulo=${synth.spec.modulo}) as raw S-expressions, compiled live to binary .wasm, and verified against the reference JS implementation.`;
+  els.watEditor.value = synth.wat;
+  els.jsOracle.textContent = synth.jsDisplay;
+  els.exportPill.textContent = `export "${synth.exportName}"`;
+  compileAndVerifyAll();
+}
+
+function updateSourceMetrics(watSource, compiled) {
+  const metrics = estimateMetrics(watSource, state.activeItem.jsDisplay);
+  els.metricWatSize.textContent = `${metrics.watBytes} B`;
+  els.metricWatTokens.textContent = `Est. LLM tokens: ${metrics.watEstTokens}`;
+  els.metricJsSize.textContent = `${metrics.jsBytes} B`;
+  els.metricJsTokens.textContent = `Est. LLM tokens: ${metrics.jsEstTokens}`;
+  if (compiled) {
+    els.metricWasmBytes.textContent = `${compiled.byteLength} B`;
+    els.metricCompileMs.textContent = `Compiled in ${compiled.compileMs} ms`;
+  }
+}
+
+function resolvePrimaryExport(exportsObj, preferredName) {
+  if (typeof exportsObj[preferredName] === 'function') return exportsObj[preferredName];
+  for (const key of Object.keys(exportsObj)) {
+    if (typeof exportsObj[key] === 'function') return exportsObj[key];
+  }
+  return null;
+}
+
+function invokeTarget(item, wasmExports, input, specConfig, domSink) {
+  const fn = resolvePrimaryExport(wasmExports, item.exportName);
+  if (!fn) throw new Error(`No exported function \`${item.exportName}\` found`);
+
+  if (item.id === 'utf8-hash') {
+    if (!wasmExports.memory) throw new Error('Expected exported `memory` for UTF-8 hash');
+    const bytes = new TextEncoder().encode(String(input));
+    const memView = new Uint8Array(wasmExports.memory.buffer, 0, bytes.length);
+    memView.set(bytes);
+    return fn(0, bytes.length);
+  }
+
+  if (item.id === 'dot-product') {
+    if (!wasmExports.memory) throw new Error('Expected exported `memory` for vector dot product');
+    const len = Number(input);
+    const neededBytes = len * 16;
+    if (wasmExports.memory.buffer.byteLength < neededBytes) {
+      const missingPages = Math.ceil((neededBytes - wasmExports.memory.buffer.byteLength) / 65536);
+      wasmExports.memory.grow(missingPages);
+    }
+    const viewA = new Float64Array(wasmExports.memory.buffer, 0, len);
+    const viewB = new Float64Array(wasmExports.memory.buffer, len * 8, len);
+    for (let i = 0; i < len; i++) {
+      viewA[i] = ((i % 13) + 1) * 0.25;
+      viewB[i] = ((i % 7) + 1) * 0.5;
+    }
+    return fn(0, len * 8, len);
+  }
+
+  if (item.id === 'dom-bridge') {
+    if (domSink) domSink.length = 0;
+    return fn(Number(input), 7);
+  }
+
+  return fn(Number(input));
+}
+
+function formatValue(v) {
+  if (typeof v === 'number' && !Number.isInteger(v)) {
+    return Number(v.toFixed(4)).toString();
+  }
+  return String(v);
+}
+
+async function compileAndVerifyAll() {
+  const watSource = els.watEditor.value;
+  let compiled;
+  try {
+    compiled = compileWat(watSource);
+  } catch (err) {
+    updateSourceMetrics(watSource, null);
+    els.compileStatus.className = 'status-line is-err';
+    els.compileStatus.textContent = err instanceof Error ? err.message : String(err);
+    els.gateCard.className = 'metric-card is-fail';
+    els.metricGateStatus.textContent = 'Compile Error';
+    els.metricGateSub.textContent = 'Fix syntax before executing Wasm';
+    clearNode(els.equivTbody);
+    clearNode(els.raceBars);
+    els.domStage.hidden = true;
+    verifyOnWorker(watSource, null);
+    return;
+  }
+
+  updateSourceMetrics(watSource, compiled);
+  renderHexInspector(compiled);
+
+  const domEvents = [];
+  let instance;
+  try {
+    const { instance: inst } = await WebAssembly.instantiate(compiled.wasm, {
+      dom: {
+        paint_bar(index, heightPx, band) {
+          domEvents.push({ index, heightPx, band });
+        },
+      },
+    });
+    instance = inst;
+  } catch (err) {
+    els.compileStatus.className = 'status-line is-err';
+    els.compileStatus.textContent = `WebAssembly validation error: ${err instanceof Error ? err.message : String(err)}`;
+    els.gateCard.className = 'metric-card is-fail';
+    els.metricGateStatus.textContent = 'Validation Failed';
+    els.metricGateSub.textContent = 'Rejected by browser Wasm verifier';
+    return;
+  }
+
+  els.compileStatus.className = 'status-line is-ok';
+  els.compileStatus.textContent = `Compiled locally in ${compiled.compileMs} ms (${compiled.byteLength} bytes, ${compiled.sections.length} sections).`;
+
+  // Run Equivalence Test Gate
+  clearNode(els.equivTbody);
+  let passed = 0;
+  const total = state.activeItem.testInputs.length;
+
+  for (const input of state.activeItem.testInputs) {
+    const jsOut = runJsReference(state.activeItem.id, input, {
+      ...state.spec,
+      seed: 7,
+    });
+    let wasmOut;
+    let runtimeErr = null;
+    try {
+      wasmOut = invokeTarget(state.activeItem, instance.exports, input, state.spec, domEvents);
+    } catch (err) {
+      runtimeErr = err instanceof Error ? err.message : String(err);
+    }
+
+    const match =
+      runtimeErr === null &&
+      (typeof jsOut === 'number' && !Number.isInteger(jsOut)
+        ? Math.abs(wasmOut - jsOut) < 1e-6
+        : wasmOut === jsOut);
+
+    if (match) passed++;
+
+    const tr = createEl('tr');
+    const labelText = typeof input === 'string' ? JSON.stringify(input) : String(input);
+    tr.appendChild(createEl('td', '', labelText));
+    tr.appendChild(createEl('td', '', formatValue(jsOut)));
+    tr.appendChild(createEl('td', '', runtimeErr ? `Err: ${runtimeErr}` : formatValue(wasmOut)));
+    const tdStatus = createEl('td');
+    tdStatus.appendChild(createEl('span', `equiv-badge ${match ? 'is-pass' : 'is-fail'}`, match ? 'MATCH' : 'DIVERGES'));
+    tr.appendChild(tdStatus);
+    els.equivTbody.appendChild(tr);
+  }
+
+  const allPassed = passed === total;
+  els.gateCountPill.textContent = `${passed} / ${total} passed`;
+  els.gateCard.className = `metric-card ${allPassed ? 'is-pass' : 'is-fail'}`;
+  els.metricGateStatus.textContent = allPassed ? `PASS (${passed}/${total})` : `FAIL (${passed}/${total})`;
+  els.metricGateSub.textContent = allPassed
+    ? 'Compiled .wasm matches JS oracle on all vectors'
+    : 'Semantic mismatch detected by Equivalence Gate';
+
+  if (state.activeItem.id === 'dom-bridge') {
+    renderDomBars(domEvents);
+  } else {
+    els.domStage.hidden = true;
+  }
+
+  await runRace(watSource, compiled);
+  verifyOnWorker(watSource, compiled);
+}
+
+function renderDomBars(events) {
+  els.domStage.hidden = false;
+  clearNode(els.domBars);
+  let rendered = 0;
+  for (const ev of events) {
+    const bar = createEl('div', `wat-bar band-${Math.abs(ev.band) % 3}`);
+    const clampedH = Math.max(8, Math.min(100, ev.heightPx));
+    bar.style.height = `${clampedH}%`;
+    bar.title = `bar #${ev.index}: height=${ev.heightPx}`;
+    els.domBars.appendChild(bar);
+    rendered++;
+  }
+  els.domCalls.textContent = `${rendered} host crossings executed by Wasm`;
+}
+
+async function runRace(watSource, precompiled) {
+  const item = state.activeItem;
+  const iterations = item.raceIterations;
+  const inputVal = item.raceInput;
+  const spec = state.spec;
+
+  // Prepare reusable buffers outside timing loop
+  let utf8Bytes = null;
+  let vecA = null;
+  let vecB = null;
+  if (item.id === 'utf8-hash') {
+    utf8Bytes = new TextEncoder().encode('WebAssembly-WAT-'.repeat(Math.ceil(inputVal / 16)).slice(0, inputVal));
+  } else if (item.id === 'dot-product') {
+    vecA = new Float64Array(inputVal);
+    vecB = new Float64Array(inputVal);
+    for (let i = 0; i < inputVal; i++) {
+      vecA[i] = ((i % 13) + 1) * 0.25;
+      vecB[i] = ((i % 7) + 1) * 0.5;
+    }
+  }
+
+  const noopPaint = () => {};
+
+  // 1. Cold Compile + Instantiate + 1st Execution
+  const coldStart = performance.now();
+  const coldCompiled = compileWat(watSource);
+  const { instance: warmInst } = await WebAssembly.instantiate(coldCompiled.wasm, {
+    dom: { paint_bar: noopPaint },
+  });
+  const wasmFn = resolvePrimaryExport(warmInst.exports, item.exportName);
+
+  if (item.id === 'utf8-hash' && warmInst.exports.memory && utf8Bytes) {
+    new Uint8Array(warmInst.exports.memory.buffer, 0, utf8Bytes.length).set(utf8Bytes);
+    wasmFn(0, utf8Bytes.length);
+  } else if (item.id === 'dot-product' && warmInst.exports.memory && vecA && vecB) {
+    const needed = inputVal * 16;
+    if (warmInst.exports.memory.buffer.byteLength < needed) {
+      warmInst.exports.memory.grow(Math.ceil((needed - warmInst.exports.memory.buffer.byteLength) / 65536));
+    }
+    new Float64Array(warmInst.exports.memory.buffer, 0, inputVal).set(vecA);
+    new Float64Array(warmInst.exports.memory.buffer, inputVal * 8, inputVal).set(vecB);
+    wasmFn(0, inputVal * 8, inputVal);
+  } else if (item.id === 'dom-bridge') {
+    wasmFn(inputVal, 7);
+  } else if (wasmFn) {
+    wasmFn(inputVal);
+  }
+  const coldMs = performance.now() - coldStart;
+
+  // 2. Warm Wasm Loop
+  let wasmSink = 0;
+  const wasmStart = performance.now();
+  for (let i = 0; i < iterations; i++) {
+    if (item.id === 'utf8-hash') wasmSink ^= wasmFn(0, utf8Bytes.length);
+    else if (item.id === 'dot-product') wasmSink += wasmFn(0, inputVal * 8, inputVal);
+    else if (item.id === 'dom-bridge') wasmSink += wasmFn(inputVal, 7);
+    else wasmSink += wasmFn(inputVal);
+  }
+  const warmWasmMs = performance.now() - wasmStart;
+
+  // 3. Warm JS Oracle Loop
+  let jsSink = 0;
+  const jsStart = performance.now();
+  for (let i = 0; i < iterations; i++) {
+    if (item.id === 'utf8-hash') jsSink ^= runJsReference('utf8-hash', utf8Bytes, spec);
+    else if (item.id === 'dot-product') {
+      let acc = 0;
+      for (let k = 0; k < inputVal; k++) acc += vecA[k] * vecB[k];
+      jsSink += acc;
+    } else {
+      jsSink += runJsReference(item.id, inputVal, { ...spec, seed: 7 });
+    }
+  }
+  const warmJsMs = performance.now() - jsStart;
+
+  // Prevent unused elimination
+  if (wasmSink === Number.NaN && jsSink === Number.NaN) console.log(precompiled.byteLength);
+
+  renderRaceBars([
+    {
+      label: `Cold .wat -> .wasm + 1st call (n=${inputVal})`,
+      ms: coldMs,
+      cls: 'cold',
+      note: `${coldMs.toFixed(2)} ms`,
+    },
+    {
+      label: `Warm .wasm (${iterations} runs, n=${inputVal})`,
+      ms: warmWasmMs,
+      cls: 'wasm',
+      note: `${warmWasmMs.toFixed(2)} ms`,
+    },
+    {
+      label: `Warm JS Oracle (${iterations} runs, n=${inputVal})`,
+      ms: warmJsMs,
+      cls: 'js',
+      note: `${warmJsMs.toFixed(2)} ms`,
+    },
+  ]);
+}
+
+function renderRaceBars(rows) {
+  clearNode(els.raceBars);
+  const maxMs = Math.max(0.05, ...rows.map((r) => r.ms));
+  for (const r of rows) {
+    const rowEl = createEl('div', 'race-row');
+    const meta = createEl('div', 'race-meta');
+    meta.appendChild(createEl('strong', '', r.label));
+    meta.appendChild(createEl('span', '', r.note));
+    const track = createEl('div', 'race-track');
+    const fill = createEl('div', `race-fill ${r.cls}`);
+    fill.style.width = `${Math.max(3, (r.ms / maxMs) * 100).toFixed(1)}%`;
+    track.appendChild(fill);
+    rowEl.appendChild(meta);
+    rowEl.appendChild(track);
+    els.raceBars.appendChild(rowEl);
+  }
+}
+
+function sectionClassForOffset(sections, idx) {
+  for (const sec of sections) {
+    if (idx >= sec.start && idx < sec.end) {
+      return SECTION_CLASS_MAP[sec.id] || 'sec-10';
+    }
+  }
+  return 'sec-0';
+}
+
+function renderHexInspector(compiled) {
+  els.hexMeta.textContent = `${compiled.byteLength} bytes across ${compiled.sections.length} Wasm sections`;
+  clearNode(els.sectionPills);
+  for (const sec of compiled.sections) {
+    const pill = createEl(
+      'span',
+      `sec-pill ${SECTION_CLASS_MAP[sec.id] || 'sec-10'}`,
+      `${sec.name}: ${sec.length}B (0x${sec.start.toString(16)}..0x${(sec.end - 1).toString(16)})`
+    );
+    els.sectionPills.appendChild(pill);
+  }
+
+  clearNode(els.hexDump);
+  const bytes = compiled.wasm;
+  for (let rowStart = 0; rowStart < bytes.length; rowStart += 16) {
+    const row = createEl('div', 'hex-row');
+    row.appendChild(createEl('span', 'hex-offset', `${rowStart.toString(16).padStart(4, '0')}:`));
+    const byteWrap = createEl('span', 'hex-bytes');
+    let ascii = '';
+    for (let i = 0; i < 16; i++) {
+      const idx = rowStart + i;
+      if (idx < bytes.length) {
+        const b = bytes[idx];
+        byteWrap.appendChild(
+          createEl('span', `hex-byte ${sectionClassForOffset(compiled.sections, idx)}`, b.toString(16).padStart(2, '0'))
+        );
+        ascii += b >= 32 && b <= 126 ? String.fromCharCode(b) : '.';
+      } else {
+        byteWrap.appendChild(createEl('span', 'hex-byte', '  '));
+        ascii += ' ';
+      }
+    }
+    row.appendChild(byteWrap);
+    row.appendChild(createEl('span', 'hex-ascii', `|${ascii}|`));
+    els.hexDump.appendChild(row);
+  }
+}
+
+async function verifyOnWorker(watSource, localCompiled) {
+  els.edgeMeta.textContent = 'Sending to POST /api/compile-wat...';
+  try {
+    const res = await fetch('/api/compile-wat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ wat: watSource }),
+    });
+    const payload = await res.json();
+    const previewPayload = {
+      ...payload,
+      wasmBase64:
+        typeof payload.wasmBase64 === 'string'
+          ? `${payload.wasmBase64.slice(0, 48)}... (${payload.wasmBase64.length} chars)`
+          : undefined,
+    };
+    els.edgeJson.textContent = JSON.stringify(previewPayload, null, 2);
+    if (res.ok && localCompiled && payload.byteLength === localCompiled.byteLength) {
+      els.edgeMeta.textContent = `Match: Browser ${localCompiled.byteLength}B === Worker ${payload.byteLength}B (${payload.compileMs}ms)`;
+    } else if (!res.ok) {
+      els.edgeMeta.textContent = `Worker reported HTTP ${res.status}: ${payload.error}`;
+    } else {
+      els.edgeMeta.textContent = `Worker compiled ${payload.byteLength}B`;
+    }
+  } catch (err) {
+    els.edgeMeta.textContent = 'Worker request failed';
+    els.edgeJson.textContent = String(err);
+  }
+}
+
+els.presetTabs.addEventListener('click', (event) => {
+  const btn = event.target.closest('[data-preset-id]');
+  if (!btn) return;
+  loadPreset(btn.dataset.presetId);
 });
 
-async function boot() {
-  const res = await fetch("/wasm/stream-core.wasm");
-  const bytes = new Uint8Array(await res.arrayBuffer());
-  const { instance } = await WebAssembly.instantiate(bytes);
-  wasmExports = instance.exports;
+els.synthForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  loadSynthesizedSpec();
+});
 
-  const glueRes = await fetch("/app.js");
-  const glueLen = (await glueRes.text()).length;
-  document.getElementById("popover-budget-text").textContent =
-    `Wasm: ${bytes.byteLength} B | Thin JS Bridge: ${glueLen} B`;
-  document.getElementById("budget-pre").textContent = [
-    `stream-core.wasm        : ${bytes.byteLength} bytes`,
-    `app.js (thin bridge)    : ${glueLen} bytes`,
-    `Declarative Shadow DOM  : 0 bytes runtime`,
-    `Popover + Dialog + CSS  : 0 bytes runtime`,
-    `Typical React SPA base  : ~140,000 bytes minified`,
-  ].join("\n");
+els.compileBtn.addEventListener('click', () => {
+  compileAndVerifyAll();
+});
 
-  runWasmEvaluation();
-}
+els.resetBtn.addEventListener('click', () => {
+  els.watEditor.value = state.activeItem.wat;
+  compileAndVerifyAll();
+});
 
-boot();
+els.raceBtn.addEventListener('click', () => {
+  compileAndVerifyAll();
+});
+
+loadPreset(WAT_PRESETS[0].id);

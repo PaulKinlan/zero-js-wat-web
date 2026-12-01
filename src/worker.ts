@@ -1,275 +1,498 @@
-import { WAT_SOURCE, buildStreamCoreWasm } from "./wasm-core.ts";
+import { compileWat, WatCompileError } from '../public/lib/wat-compiler.js';
+import { getPreset, WAT_PRESETS } from '../public/lib/wat-presets.js';
 
-let cachedWasm: Uint8Array | null = null;
-function getWasmBytes(): Uint8Array {
-  if (!cachedWasm) cachedWasm = buildStreamCoreWasm();
-  return cachedWasm;
+interface Env {
+  ASSETS: Fetcher;
+}
+
+const MAX_WAT_BYTES = 32 * 1024;
+
+const SECURITY_HEADERS: Record<string, string> = {
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+  'Content-Security-Policy': [
+    "default-src 'self'",
+    "script-src 'self' 'wasm-unsafe-eval'",
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "font-src 'self' https://fonts.gstatic.com",
+    "img-src 'self' data:",
+    "connect-src 'self'",
+    "frame-ancestors 'self' https://aifoc.us https://*.aifoc.us http://localhost:* http://127.0.0.1:*",
+  ].join('; '),
+};
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
+function renderHtml(): string {
+  const initialPreset = WAT_PRESETS[0];
+  const initialCompile = compileWat(initialPreset.wat);
+  const presetTabs = WAT_PRESETS.map(
+    (p, idx) =>
+      `<button type="button" class="tab-btn${idx === 0 ? ' is-active' : ''}" data-preset-id="${escapeHtml(p.id)}" aria-pressed="${idx === 0 ? 'true' : 'false'}">${escapeHtml(p.title)}</button>`
+  ).join('');
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Live .wat-to-.wasm Compiler &amp; Equivalence Lab — zero-js-wat-web</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="page-shell">
+    <header class="masthead">
+      <div class="masthead-top">
+        <div class="brand-lockup">
+          <span class="kicker">Web &times; AI Architecture Lab · 05</span>
+          <h1>Live <code>.wat</code>-to-<code>.wasm</code> On-the-Fly Compiler &amp; Equivalence Gate</h1>
+          <p class="subtitle">
+            Companion workbench for <a href="https://aifoc.us/wat-the-heck/" target="_blank" rel="noopener">WAT the heck?</a> — investigating what happens when an AI model emits compact WebAssembly Text (<code>.wat</code>) instead of JavaScript: live compilation from S-expressions, equivalence test gates as a trust boundary, cold-start vs. warm-loop speedups, and the host-import boundary required to touch the DOM.
+          </p>
+        </div>
+        <div class="masthead-actions">
+          <button
+            type="button"
+            class="ghost-btn"
+            id="explainer-trigger"
+            commandfor="wat-explainer-popover"
+            command="toggle-popover"
+            popovertarget="wat-explainer-popover"
+          >
+            How this differs from static Wasm &rarr;
+          </button>
+          <a class="ghost-btn" href="https://github.com/PaulKinlan/zero-js-wat-web" target="_blank" rel="noopener">GitHub Source</a>
+        </div>
+      </div>
+
+      <div id="wat-explainer-popover" popover="auto" class="explainer-popover">
+        <h3>Why compile raw <code>.wat</code> live here?</h3>
+        <p>Earlier versions shipped a static precompiled binary. This workbench implements a zero-dependency S-expression compiler in JavaScript that parses any <code>(module ...)</code> text on the fly — both in your browser and on the Cloudflare Worker (<code>POST /api/compile-wat</code>) — then automatically checks every test vector against JS before racing execution speed.</p>
+        <p class="popover-note"><strong>Three claims tested directly below:</strong> (1) Does <code>.wat</code> take fewer LLM tokens than readable JS? (2) Can automated equivalence gates substitute for humans reading raw stack-machine code? (3) How quickly does cold compilation pay off vs. V8/SpiderMonkey JS JIT?</p>
+      </div>
+
+      <div class="pipeline-card">
+        <template shadowrootmode="open">
+          <style>
+            :host { display: block; }
+            .card {
+              background: #ffffff;
+              border: 1px solid #e4ded2;
+              border-radius: 10px;
+              padding: 16px 18px;
+              box-shadow: 0 1px 2px rgba(24, 24, 27, 0.04);
+            }
+            .hdr {
+              display: flex;
+              justify-content: space-between;
+              align-items: baseline;
+              gap: 12px;
+              margin-bottom: 10px;
+              flex-wrap: wrap;
+            }
+            .title {
+              font-family: 'Inter', system-ui, sans-serif;
+              font-size: 12px;
+              font-weight: 700;
+              text-transform: uppercase;
+              letter-spacing: 0.06em;
+              color: #52525b;
+            }
+            .badge {
+              font-family: 'JetBrains Mono', monospace;
+              font-size: 11px;
+              color: #0f766e;
+              background: #f0fdfa;
+              border: 1px solid #99f6e4;
+              border-radius: 999px;
+              padding: 2px 9px;
+            }
+            svg { width: 100%; height: auto; display: block; }
+          </style>
+          <div class="card">
+            <div class="hdr">
+              <span class="title">Execution Model: Prompt / Spec &rarr; Raw .wat &rarr; Binary .wasm &rarr; Automated Trust Gate</span>
+              <span class="badge">Declarative Shadow DOM · Zero Third-Party Bundler</span>
+            </div>
+            <svg viewBox="0 0 920 112" role="img" aria-label="Pipeline diagram from model prompt to wat text, live S-expression compiler, binary wasm, equivalence test oracle, and JS race or DOM host bridge">
+              <defs>
+                <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="#71717a" />
+                </marker>
+              </defs>
+              <rect x="8" y="16" width="152" height="78" rx="8" fill="#f6f3ec" stroke="#d6d0c4" />
+              <text x="84" y="42" text-anchor="middle" font-family="Inter,sans-serif" font-size="11" font-weight="700" fill="#18181b">1. Prompt / Spec</text>
+              <text x="84" y="60" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="10" fill="#52525b">algorithm, factor,</text>
+              <text x="84" y="75" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="10" fill="#52525b">modulo or raw edit</text>
+
+              <line x1="162" y1="55" x2="188" y2="55" stroke="#71717a" stroke-width="1.6" marker-end="url(#arrow)" />
+
+              <rect x="192" y="16" width="160" height="78" rx="8" fill="#faf8f3" stroke="#d6d0c4" />
+              <text x="272" y="42" text-anchor="middle" font-family="Inter,sans-serif" font-size="11" font-weight="700" fill="#18181b">2. Generated .wat</text>
+              <text x="272" y="60" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="10" fill="#0f766e">(module (func ...))</text>
+              <text x="272" y="75" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="10" fill="#52525b">S-expr stack IR</text>
+
+              <line x1="354" y1="55" x2="380" y2="55" stroke="#71717a" stroke-width="1.6" marker-end="url(#arrow)" />
+
+              <rect x="384" y="16" width="166" height="78" rx="8" fill="#f0fdfa" stroke="#5eead4" />
+              <text x="467" y="42" text-anchor="middle" font-family="Inter,sans-serif" font-size="11" font-weight="700" fill="#0f766e">3. On-the-Fly Compiler</text>
+              <text x="467" y="60" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="10" fill="#115e59">Type + Code + LEB128</text>
+              <text x="467" y="75" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="10" fill="#115e59">Browser &amp; CF Worker</text>
+
+              <line x1="552" y1="55" x2="578" y2="55" stroke="#71717a" stroke-width="1.6" marker-end="url(#arrow)" />
+
+              <rect x="582" y="16" width="150" height="78" rx="8" fill="#18181b" stroke="#27272a" />
+              <text x="657" y="42" text-anchor="middle" font-family="Inter,sans-serif" font-size="11" font-weight="700" fill="#fafafa">4. Binary .wasm</text>
+              <text x="657" y="60" text-anchor="middle" font-family="JetBrains+Mono,monospace" font-size="10" fill="#a7f3d0">00 61 73 6d ...</text>
+              <text x="657" y="75" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="10" fill="#d4d4d8">Typed host imports</text>
+
+              <line x1="734" y1="55" x2="760" y2="55" stroke="#71717a" stroke-width="1.6" marker-end="url(#arrow)" />
+
+              <rect x="764" y="16" width="148" height="78" rx="8" fill="#fffbeb" stroke="#fcd34d" />
+              <text x="838" y="40" text-anchor="middle" font-family="Inter,sans-serif" font-size="11" font-weight="700" fill="#92400e">5. Trust &amp; Race</text>
+              <text x="838" y="57" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="10" fill="#78350f">Wasm(x) === JS(x)</text>
+              <text x="838" y="72" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="10" fill="#78350f">Cold vs Warm latency</text>
+              <text x="838" y="86" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="9.5" fill="#92400e">+ DOM Import Sink</text>
+            </svg>
+          </div>
+        </template>
+      </div>
+
+      <section class="walkthrough-strip" aria-label="Three things to try">
+        <div class="walkthrough-item">
+          <span class="step-num">01</span>
+          <div>
+            <strong>Synthesize fresh <code>.wat</code> from a spec</strong>
+            <p>Change algorithm, factor, or modulo below and click <em>Synthesize &amp; Compile</em> to emit brand-new WebAssembly text and binary bytes on the spot.</p>
+          </div>
+        </div>
+        <div class="walkthrough-item">
+          <span class="step-num">02</span>
+          <div>
+            <strong>Break the Equivalence Gate on purpose</strong>
+            <p>Edit a constant or instruction in the <code>.wat</code> editor and hit <em>Compile &amp; Verify</em> — watch the automated oracle catch semantic divergence even when the module still compiles cleanly.</p>
+          </div>
+        </div>
+        <div class="walkthrough-item">
+          <span class="step-num">03</span>
+          <div>
+            <strong>Inspect the Wasm-to-DOM Host Boundary</strong>
+            <p>Switch to <em>DOM Host-Import Boundary</em> to watch compiled Wasm push bar updates across an explicit <code>(import "dom" "paint_bar")</code> capability gate.</p>
+          </div>
+        </div>
+      </section>
+    </header>
+
+    <main class="workspace">
+      <section class="controls-bar" aria-label="Preset and Spec Controls">
+        <div class="preset-group">
+          <div class="section-label">Curated Explorations</div>
+          <div class="tab-row" id="preset-tabs">${presetTabs}</div>
+        </div>
+
+        <form class="synth-bar" id="synth-form">
+          <div class="section-label">On-the-Fly Spec-to-WAT Synthesizer</div>
+          <div class="synth-fields">
+            <label>
+              <span>Algorithm</span>
+              <select id="spec-algorithm" name="algorithm">
+                <option value="sum-squares">sum-squares</option>
+                <option value="xor-checksum">xor-checksum</option>
+                <option value="threshold-count">threshold-count</option>
+                <option value="collatz-steps">collatz-steps</option>
+              </select>
+            </label>
+            <label>
+              <span>Factor</span>
+              <input id="spec-factor" name="factor" type="number" min="1" max="97" value="7" />
+            </label>
+            <label>
+              <span>Modulo</span>
+              <input id="spec-modulo" name="modulo" type="number" min="3" max="499" value="97" />
+            </label>
+            <button type="submit" class="primary-btn" id="synth-btn">Synthesize &amp; Compile Fresh .wat</button>
+          </div>
+        </form>
+      </section>
+
+      <section class="question-banner" id="question-banner">
+        <strong id="active-question">${escapeHtml(initialPreset.question)}</strong>
+        <p id="active-summary">${escapeHtml(initialPreset.summary)}</p>
+      </section>
+
+      <section class="metrics-strip" aria-label="Compilation and Token Metrics">
+        <article class="metric-card">
+          <span class="metric-label">Raw .wat Size</span>
+          <strong class="metric-value" id="metric-wat-size">—</strong>
+          <span class="metric-sub" id="metric-wat-tokens">Est. LLM tokens: —</span>
+        </article>
+        <article class="metric-card">
+          <span class="metric-label">JS Reference Size</span>
+          <strong class="metric-value" id="metric-js-size">—</strong>
+          <span class="metric-sub" id="metric-js-tokens">Est. LLM tokens: —</span>
+        </article>
+        <article class="metric-card">
+          <span class="metric-label">Compiled .wasm Binary</span>
+          <strong class="metric-value" id="metric-wasm-bytes">${initialCompile.byteLength} B</strong>
+          <span class="metric-sub" id="metric-compile-ms">Compiled in ${initialCompile.compileMs} ms</span>
+        </article>
+        <article class="metric-card" id="gate-card">
+          <span class="metric-label">Equivalence Test Gate</span>
+          <strong class="metric-value" id="metric-gate-status">Pending</strong>
+          <span class="metric-sub" id="metric-gate-sub">Checks Wasm(x) === JS(x)</span>
+        </article>
+      </section>
+
+      <section class="editor-grid" aria-label="Source Workbench">
+        <div class="panel">
+          <div class="panel-hdr">
+            <div>
+              <h2>Live WebAssembly Text (<code>.wat</code>)</h2>
+              <span class="panel-sub">Editable S-expression source compiled locally &amp; on Cloudflare Workers</span>
+            </div>
+            <div class="panel-actions">
+              <button type="button" class="secondary-btn" id="compile-btn">Compile &amp; Verify</button>
+              <button type="button" class="ghost-btn-sm" id="reset-btn">Reset</button>
+            </div>
+          </div>
+          <textarea id="wat-editor" class="code-editor" spellcheck="false" aria-label="WAT source editor">${escapeHtml(initialPreset.wat)}</textarea>
+          <div id="compile-status" class="status-line" role="status" aria-live="polite">Ready.</div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-hdr">
+            <div>
+              <h2>Equivalent JavaScript Oracle</h2>
+              <span class="panel-sub">Baseline implementation used for semantic verification &amp; speed racing</span>
+            </div>
+            <span class="mono-pill" id="export-pill">export "${escapeHtml(initialPreset.exportName)}"</span>
+          </div>
+          <pre id="js-oracle" class="code-readonly"><code>${escapeHtml(initialPreset.jsDisplay)}</code></pre>
+        </div>
+      </section>
+
+      <section class="arena-grid" aria-label="Equivalence Verification and Benchmark Arena">
+        <div class="panel">
+          <div class="panel-hdr">
+            <div>
+              <h2>Equivalence Gate Results</h2>
+              <span class="panel-sub">Automated behavior check: catch subtle WAT bugs without reading stack code by eye</span>
+            </div>
+            <span class="mono-pill" id="gate-count-pill">0 / 0 passed</span>
+          </div>
+          <div class="table-wrap">
+            <table class="equiv-table">
+              <thead>
+                <tr>
+                  <th>Test Input</th>
+                  <th>JS Oracle Output</th>
+                  <th>Compiled .wasm Output</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody id="equiv-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-hdr">
+            <div>
+              <h2>Cold vs. Warm Race &amp; Host DOM Bridge</h2>
+              <span class="panel-sub">Compares first-call compile+instantiate cost against warm loop throughput</span>
+            </div>
+            <button type="button" class="secondary-btn" id="race-btn">Re-run Race</button>
+          </div>
+          <div id="race-bars" class="race-bars"></div>
+          <div id="dom-bridge-stage" class="dom-stage" hidden>
+            <div class="dom-stage-hdr">
+              <span>Live Wasm Host-Import Output (<code>dom.paint_bar</code>)</span>
+              <span id="dom-bridge-calls" class="mono-pill">0 host crossings</span>
+            </div>
+            <div id="dom-bridge-bars" class="dom-bars"></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="inspector-accordion" aria-label="Low-Level Binary and Worker Inspectors">
+        <details name="wat-inspector" open>
+          <summary>
+            <span>01 · Compiled <code>.wasm</code> Section Map &amp; Binary Hex Dump</span>
+            <span class="summary-meta" id="hex-meta">${initialCompile.byteLength} bytes</span>
+          </summary>
+          <div class="inspector-body">
+            <div id="section-pills" class="section-pills"></div>
+            <pre id="hex-dump" class="hex-dump" aria-label="Compiled WebAssembly binary hex dump"></pre>
+          </div>
+        </details>
+
+        <details name="wat-inspector">
+          <summary>
+            <span>02 · Edge Worker Compiler Verification (<code>POST /api/compile-wat</code>)</span>
+            <span class="summary-meta" id="edge-meta">Click Compile &amp; Verify to compare browser vs. edge output</span>
+          </summary>
+          <div class="inspector-body">
+            <p class="inspector-note">Every compile action sends the current <code>.wat</code> text to the Cloudflare Worker at <code>POST /api/compile-wat</code> to confirm identical section offsets and binary byte length outside the browser, plus serves compiled <code>application/wasm</code> from <code>/wasm/preset/&lt;id&gt;.wasm</code>.</p>
+            <pre id="edge-json" class="edge-json">Pending verification...</pre>
+          </div>
+        </details>
+
+        <details name="wat-inspector">
+          <summary>
+            <span>03 · Supported S-Expression Grammar &amp; Opcodes</span>
+            <span class="summary-meta">Zero-dependency compiler subset</span>
+          </summary>
+          <div class="inspector-body grammar-grid">
+            <div>
+              <h4>Module &amp; Structure</h4>
+              <ul>
+                <li><code>(module ...)</code> with optional <code>$id</code></li>
+                <li><code>(type ...)</code>, <code>(import "mod" "name" (func|memory ...))</code></li>
+                <li><code>(func $id? (export "...")? (param ...)* (result ...)? (local ...)* ...)</code></li>
+                <li><code>(memory (export "memory")? min max?)</code> and <code>(data ...)</code></li>
+              </ul>
+            </div>
+            <div>
+              <h4>Control Flow &amp; Instructions</h4>
+              <ul>
+                <li>Folded S-expressions <code>(op (arg1) (arg2))</code> and flat linear opcodes</li>
+                <li><code>block</code>, <code>loop</code>, <code>if</code> / <code>then</code> / <code>else</code>, <code>br</code>, <code>br_if</code>, <code>call</code>, <code>return</code></li>
+                <li><code>i32</code> &amp; <code>f64</code> arithmetic, bitwise, comparison, conversions, <code>load</code>/<code>store</code> with <code>offset=</code>/<code>align=</code></li>
+              </ul>
+            </div>
+          </div>
+        </details>
+      </section>
+    </main>
+  </div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>`;
+}
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body, null, 2), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+      ...SECURITY_HEADERS,
+    },
+  });
 }
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
-    const { pathname } = url;
 
-    if (pathname === "/wasm/stream-core.wasm") {
-      const wasm = getWasmBytes();
-      return new Response(wasm as unknown as BodyInit, {
+    if (request.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')) {
+      return new Response(renderHtml(), {
         status: 200,
         headers: {
-          "Content-Type": "application/wasm",
-          "Cache-Control": "no-store",
+          'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'no-store',
+          ...SECURITY_HEADERS,
         },
       });
     }
 
-    if (pathname === "/wasm/stream-core.wat") {
-      return new Response(WAT_SOURCE, {
+    if (request.method === 'POST' && url.pathname === '/api/compile-wat') {
+      let body: unknown;
+      try {
+        body = await request.json();
+      } catch {
+        return jsonResponse({ ok: false, error: 'Request body must be valid JSON `{ "wat": "..." }`' }, 400);
+      }
+
+      const watSource =
+        body && typeof body === 'object' && 'wat' in body && typeof (body as { wat: unknown }).wat === 'string'
+          ? (body as { wat: string }).wat
+          : '';
+
+      if (!watSource.trim()) {
+        return jsonResponse({ ok: false, error: 'Field `wat` must be a non-empty string' }, 400);
+      }
+      if (new TextEncoder().encode(watSource).length > MAX_WAT_BYTES) {
+        return jsonResponse({ ok: false, error: `WAT payload exceeds ${MAX_WAT_BYTES} byte limit` }, 413);
+      }
+
+      try {
+        const compiled = compileWat(watSource);
+        return jsonResponse({
+          ok: true,
+          byteLength: compiled.byteLength,
+          compileMs: compiled.compileMs,
+          sections: compiled.sections,
+          imports: compiled.imports,
+          exports: compiled.exports,
+          wasmBase64: bytesToBase64(compiled.wasm),
+        });
+      } catch (err) {
+        const errorMessage = err instanceof Error ? err.message : String(err);
+        const line = err instanceof WatCompileError ? err.line : undefined;
+        const col = err instanceof WatCompileError ? err.col : undefined;
+        return jsonResponse({ ok: false, error: errorMessage, line, col }, 400);
+      }
+    }
+
+    const wasmMatch = url.pathname.match(/^\/wasm\/preset\/([a-z0-9-]+)\.(wasm|wat)$/);
+    if (request.method === 'GET' && wasmMatch) {
+      const preset = getPreset(wasmMatch[1]);
+      if (!preset) {
+        return jsonResponse({ ok: false, error: `Unknown preset: ${wasmMatch[1]}` }, 404);
+      }
+      if (wasmMatch[2] === 'wat') {
+        return new Response(preset.wat, {
+          status: 200,
+          headers: {
+            'Content-Type': 'text/plain; charset=utf-8',
+            'Cache-Control': 'no-store',
+            ...SECURITY_HEADERS,
+          },
+        });
+      }
+      const compiled = compileWat(preset.wat);
+      const buffer = new ArrayBuffer(compiled.wasm.byteLength);
+      new Uint8Array(buffer).set(compiled.wasm);
+      return new Response(buffer, {
         status: 200,
         headers: {
-          "Content-Type": "text/plain; charset=utf-8",
-          "Cache-Control": "no-store",
+          'Content-Type': 'application/wasm',
+          'Cache-Control': 'no-store',
+          'X-Wat-Preset': preset.id,
+          'X-Wat-Bytes': String(compiled.byteLength),
+          'X-Wat-Compile-Ms': String(compiled.compileMs),
+          ...SECURITY_HEADERS,
         },
       });
     }
 
-    if (pathname === "/" || pathname === "/index.html") {
-      const wasm = getWasmBytes();
-      return new Response(buildIndexHtml(wasm.byteLength), {
-        status: 200,
-        headers: {
-          "Content-Type": "text/html; charset=utf-8",
-          "Cache-Control": "no-store",
-        },
-      });
+    const assetResponse = await env.ASSETS.fetch(request);
+    const wrapped = new Response(assetResponse.body, assetResponse);
+    for (const [k, v] of Object.entries(SECURITY_HEADERS)) {
+      if (!wrapped.headers.has(k)) {
+        wrapped.headers.set(k, v);
+      }
     }
-
-    return env.ASSETS.fetch(request);
+    return wrapped;
   },
 };
-
-function buildIndexHtml(wasmByteLength: number): string {
-  const escapedWat = WAT_SOURCE
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;");
-
-  return `<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Zero-Framework .wat Streaming UI — Minimal Wasm + Native HTML/CSS</title>
-  <meta name="description" content="Sub-4KiB compiled WebAssembly (.wat) streaming parser + Declarative Shadow DOM, Popover API, Invoker Commands (commandfor), and CSS Anchor Positioning without client UI frameworks.">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Newsreader:opsz,wght@6..72,500;6..72,600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css">
-</head>
-<body>
-  <header class="topbar">
-    <div class="topbar-inner">
-      <div class="eyebrow-row">
-        <div class="breadcrumb-links">
-          <span>Platform Probe 05</span>
-          <a href="https://aifoc.us/wat-the-heck/" target="_blank" rel="noopener">Essay: Why Ship JavaScript At All?</a>
-          <a href="https://github.com/PaulKinlan/zero-js-wat-web" target="_blank" rel="noopener">GitHub Source</a>
-          <a href="/wasm/stream-core.wat" target="_blank" rel="noopener">/wasm/stream-core.wat</a>
-          <a href="/wasm/stream-core.wasm" target="_blank" rel="noopener">/wasm/stream-core.wasm (${wasmByteLength} B)</a>
-        </div>
-        <div class="pill">.wasm Binary: ${wasmByteLength} bytes</div>
-      </div>
-      <h1>Zero-Framework .wat Streaming UI</h1>
-      <p class="hero-thesis">
-        <strong>What this explores:</strong> If tools generate code dynamically, why ship megabytes of JS framework runtime just for streaming diffs, scoped cards, overlays, and dialogs? Here a <strong>${wasmByteLength}-byte Wasm module</strong> pairs with native <code>shadowrootmode="open"</code>, <code>popover</code>, <code>commandfor</code> Invoker Commands, and CSS Anchor Positioning.
-      </p>
-    </div>
-  </header>
-
-  <main>
-    <div class="guide-band">
-      <div class="panel" style="margin-bottom:0">
-        <h2>How This Works &amp; 3 Things To Try</h2>
-        <p class="lead">The Cloudflare Worker compiles raw WebAssembly opcodes directly into <code>/wasm/stream-core.wasm</code> (${wasmByteLength} bytes). The browser instantiates it, writes UTF-8 tokens into linear memory at <code>0x0100</code>, and reads 5 computed integers out of <code>0x00..0x13</code>.</p>
-        <ol class="experiments-list">
-          <li><strong>Stream text into Wasm memory:</strong> Click <em>Simulate Token Stream</em> to watch each word stream into Wasm linear memory while the Declarative Shadow DOM counters and hex dump update live.</li>
-          <li><strong>Diff prefixes at machine speed:</strong> Edit Text B in <em>Linear Prefix Diff</em> to watch <code>diff_prefix()</code> compute the exact first differing byte index (or <code>-1</code> when identical).</li>
-          <li><strong>Inspect native zero-JS overlays:</strong> Click <em>Toggle Anchored Popover</em> (CSS Anchor Positioning + <code>commandfor="toggle-popover"</code>) and <em>Byte Budget Modal</em> (native <code>&lt;dialog&gt;</code>).</li>
-        </ol>
-      </div>
-
-      <div class="panel" style="margin-bottom:0">
-        <h2>Native Browser Stack (No Framework Runtime)</h2>
-        <div class="diagram-wrap">
-          <svg viewBox="0 0 560 165" width="100%" aria-label="Wasm and native HTML architecture">
-            <rect x="10" y="16" width="166" height="132" rx="6" fill="#eff6ff" stroke="#1d4ed8" />
-            <text x="93" y="40" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" font-weight="700" fill="#1e3a8a">stream-core.wasm (${wasmByteLength} B)</text>
-            <text x="93" y="64" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9" fill="#1d4ed8">mem[0x00..0x13]: metrics</text>
-            <text x="93" y="82" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9" fill="#1d4ed8">mem[0x0100+]: UTF-8 text</text>
-            <text x="93" y="102" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9" fill="#57534e">analyze_utf8() · diff_prefix()</text>
-
-            <line x1="178" y1="82" x2="210" y2="82" stroke="#78716c" stroke-width="1.5" />
-
-            <rect x="212" y="16" width="156" height="132" rx="6" fill="#ffffff" stroke="#cfc8b8" />
-            <text x="290" y="40" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" font-weight="700" fill="#161614">Minimal JS Bridge</text>
-            <text x="290" y="64" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9" fill="#57534e">instantiateStreaming()</text>
-            <text x="290" y="82" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9" fill="#57534e">TextEncoder -> mem</text>
-            <text x="290" y="100" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9" fill="#57534e">Int32Array -> &lt;slot&gt;</text>
-
-            <line x1="370" y1="82" x2="402" y2="82" stroke="#78716c" stroke-width="1.5" />
-
-            <rect x="404" y="16" width="146" height="132" rx="6" fill="#dcfce7" stroke="#15803d" />
-            <text x="477" y="40" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" font-weight="700" fill="#14532d">Native Platform UI</text>
-            <text x="477" y="64" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9" fill="#15803d">shadowrootmode="open"</text>
-            <text x="477" y="82" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9" fill="#15803d">commandfor + popover</text>
-            <text x="477" y="100" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9" fill="#15803d">position-anchor CSS</text>
-          </svg>
-        </div>
-      </div>
-    </div>
-
-    <div class="workspace-split">
-      <div>
-        <div class="panel">
-          <h2>1. Declarative Shadow DOM Live Wasm Metrics</h2>
-          <p class="lead">Each metric card below is isolated with HTML-parsed <code>&lt;template shadowrootmode="open"&gt;</code>. Even before JS runs, Shadow DOM encapsulation is active.</p>
-          <div class="dsd-grid">
-            <div class="dsd-host">
-              <template shadowrootmode="open">
-                <style>
-                  :host { display: block; border: 1px solid #cfc8b8; border-radius: 6px; padding: 10px 12px; background: #faf8f4; }
-                  .lbl { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: #57534e; margin-bottom: 4px; }
-                  .val { font-family: ui-monospace, monospace; font-size: 20px; font-weight: 700; color: #1d4ed8; }
-                </style>
-                <div class="lbl">UTF-8 Bytes</div>
-                <div class="val"><slot name="value">0</slot></div>
-              </template>
-              <span slot="value" id="m-bytes">0</span>
-            </div>
-
-            <div class="dsd-host">
-              <template shadowrootmode="open">
-                <style>
-                  :host { display: block; border: 1px solid #cfc8b8; border-radius: 6px; padding: 10px 12px; background: #faf8f4; }
-                  .lbl { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: #57534e; margin-bottom: 4px; }
-                  .val { font-family: ui-monospace, monospace; font-size: 20px; font-weight: 700; color: #161614; }
-                </style>
-                <div class="lbl">Words</div>
-                <div class="val"><slot name="value">0</slot></div>
-              </template>
-              <span slot="value" id="m-words">0</span>
-            </div>
-
-            <div class="dsd-host">
-              <template shadowrootmode="open">
-                <style>
-                  :host { display: block; border: 1px solid #cfc8b8; border-radius: 6px; padding: 10px 12px; background: #faf8f4; }
-                  .lbl { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: #57534e; margin-bottom: 4px; }
-                  .val { font-family: ui-monospace, monospace; font-size: 20px; font-weight: 700; color: #15803d; }
-                </style>
-                <div class="lbl">Lines / Headings</div>
-                <div class="val"><slot name="value">0 / 0</slot></div>
-              </template>
-              <span slot="value" id="m-lines">0 / 0</span>
-            </div>
-
-            <div class="dsd-host">
-              <template shadowrootmode="open">
-                <style>
-                  :host { display: block; border: 1px solid #cfc8b8; border-radius: 6px; padding: 10px 12px; background: #faf8f4; }
-                  .lbl { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: #57534e; margin-bottom: 4px; }
-                  .val { font-family: ui-monospace, monospace; font-size: 16px; font-weight: 700; color: #b45309; }
-                </style>
-                <div class="lbl">FNV-1a Hash</div>
-                <div class="val"><slot name="value">0x00000000</slot></div>
-              </template>
-              <span slot="value" id="m-hash">0x00000000</span>
-            </div>
-          </div>
-
-          <div class="controls" style="margin-top:14px">
-            <button type="button" id="btn-stream" class="action">Simulate Token Stream</button>
-            <button type="button" id="btn-anchor-popover" class="secondary anchor-btn" commandfor="budget-popover" command="toggle-popover">
-              Toggle Anchored Popover (Invoker)
-            </button>
-            <button type="button" id="btn-open-modal" class="secondary" commandfor="wat-modal" command="show-modal">
-              Byte Budget Modal (Dialog)
-            </button>
-          </div>
-
-          <div id="budget-popover" popover class="anchored-popover">
-            <strong>CSS Anchor Positioned Popover</strong>
-            <p class="lead" style="margin:6px 0">Pinned to its trigger button using CSS <code>anchor-name</code> + <code>position-anchor</code> and toggled natively via <code>commandfor</code> / <code>command="toggle-popover"</code>.</p>
-            <code id="popover-budget-text">Wasm: ${wasmByteLength} B | Glue JS: calculating...</code>
-          </div>
-
-          <label for="stream-input"><strong>Markdown Stream Buffer (evaluated directly in Wasm linear memory):</strong></label>
-          <textarea id="stream-input" rows="6"># Web Platform Without Client Frameworks
-When an application needs streaming diffing, scoped cards, overlays, and dialogs, modern browsers already ship those primitives in HTML and CSS.
-# Byte Budget Comparison
-- stream-core.wasm: ${wasmByteLength} bytes raw linear-memory state + hash scanner
-- Declarative Shadow DOM + Popover + Invoker Commands: 0 framework bytes</textarea>
-        </div>
-
-        <div class="panel">
-          <h2>2. Wasm <code>diff_prefix()</code> First-Byte Mismatch Scanner</h2>
-          <p class="lead">Compares two strings directly in linear memory via <code>diff_prefix(ptrA, lenA, ptrB, lenB)</code> without allocating intermediate JS arrays.</p>
-          <div class="split-2">
-            <div>
-              <label for="diff-a">Buffer A (offset 0x0400)</label>
-              <input type="text" id="diff-a" value="https://aifoc.us/wat-the-heck/">
-            </div>
-            <div>
-              <label for="diff-b">Buffer B (offset 0x0600)</label>
-              <input type="text" id="diff-b" value="https://aifoc.us/hypermedia/">
-            </div>
-          </div>
-          <div class="controls" style="margin-top:10px;margin-bottom:0">
-            <span id="diff-result" class="badge badge-warn">Waiting for Wasm...</span>
-          </div>
-        </div>
-      </div>
-
-      <aside class="inspector-pane" aria-label="Wasm linear memory and .wat inspector">
-        <h2>Wasm Memory &amp; Bytecode Inspector</h2>
-        <p class="inspector-sub">Live hex dump of the 64 KiB Wasm linear memory alongside the hand-authored <code>.wat</code> source compiled by <a style="color:#93c5fd" href="https://github.com/PaulKinlan/zero-js-wat-web/blob/main/src/wasm-core.ts" target="_blank" rel="noopener">src/wasm-core.ts</a>.</p>
-
-        <details class="wire-section" name="wat-inspector" open>
-          <summary>1. Live Linear Memory Hex Dump (0x0000 Metrics &amp; 0x0100 UTF-8)</summary>
-          <pre id="mem-hex-pre" class="code-view">Loading /wasm/stream-core.wasm...</pre>
-        </details>
-
-        <details class="wire-section" name="wat-inspector">
-          <summary>2. Annotated Hand-Authored .wat Module</summary>
-          <pre class="code-view">${escapedWat}</pre>
-        </details>
-
-        <details class="wire-section" name="wat-inspector">
-          <summary>3. Byte Budget Breakdown</summary>
-          <pre id="budget-pre" class="code-view">Measuring asset sizes...</pre>
-        </details>
-      </aside>
-    </div>
-
-    <dialog id="wat-modal">
-      <h2 style="font-family:var(--serif);margin:0 0 8px">Byte Budget vs. Framework Runtime</h2>
-      <p class="lead">Compiled <code>stream-core.wasm</code> measures exact binary size vs. standard client UI framework bundles:</p>
-      <ul style="font-family:var(--mono);font-size:0.82rem;padding-left:18px;margin-bottom:14px">
-        <li>Compiled <code>/wasm/stream-core.wasm</code>: <strong>${wasmByteLength} bytes</strong></li>
-        <li>Thin glue bridge (<code>/app.js</code>): <strong>~3.2 KiB</strong></li>
-        <li>Declarative Shadow DOM / Popover / Dialog / Invoker Commands: <strong>0 bytes</strong></li>
-        <li>Typical React + ReactDOM minified bundle baseline: <strong>~140,000+ bytes</strong></li>
-      </ul>
-      <div class="controls" style="justify-content:flex-end;margin:0">
-        <button type="button" id="btn-close-modal" commandfor="wat-modal" command="close" class="action">Close Modal</button>
-      </div>
-    </dialog>
-  </main>
-
-  <footer>
-    Total Wasm binary compiled in <a href="/wasm/stream-core.wat" target="_blank" rel="noopener">/wasm/stream-core.wat</a>: ${wasmByteLength} bytes.
-  </footer>
-
-  <script type="module" src="/app.js"></script>
-</body>
-</html>`;
-}

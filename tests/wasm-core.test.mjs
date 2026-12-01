@@ -1,48 +1,126 @@
-import test from "node:test";
-import assert from "node:assert/strict";
-import { WAT_SOURCE, buildStreamCoreWasm } from "../src/wasm-core.ts";
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { compileWat, WatCompileError } from '../public/lib/wat-compiler.js';
+import {
+  estimateMetrics,
+  generateWatFromSpec,
+  runJsReference,
+  WAT_PRESETS,
+} from '../public/lib/wat-presets.js';
 
-test("WAT_SOURCE documents exported linear memory and both functions", () => {
-  assert.match(WAT_SOURCE, /\(memory \(export "memory"\)/);
-  assert.match(WAT_SOURCE, /\(func \(export "analyze_utf8"\)/);
-  assert.match(WAT_SOURCE, /\(func \(export "diff_prefix"\)/);
+async function runPresetVector(preset, input) {
+  const { wasm } = compileWat(preset.wat);
+  const domCalls = [];
+  const { instance } = await WebAssembly.instantiate(wasm, {
+    dom: {
+      paint_bar(idx, h, band) {
+        domCalls.push({ idx, h, band });
+      },
+    },
+  });
+  const exports = instance.exports;
+
+  if (preset.id === 'utf8-hash') {
+    const bytes = new TextEncoder().encode(String(input));
+    new Uint8Array(exports.memory.buffer, 0, bytes.length).set(bytes);
+    return exports.fnv1a_32(0, bytes.length);
+  }
+  if (preset.id === 'dot-product') {
+    const len = Number(input);
+    const viewA = new Float64Array(exports.memory.buffer, 0, len);
+    const viewB = new Float64Array(exports.memory.buffer, len * 8, len);
+    for (let i = 0; i < len; i++) {
+      viewA[i] = ((i % 13) + 1) * 0.25;
+      viewB[i] = ((i % 7) + 1) * 0.5;
+    }
+    return exports.dot_f64(0, len * 8, len);
+  }
+  if (preset.id === 'dom-bridge') {
+    const out = exports.render_bars(Number(input), 7);
+    assert.equal(domCalls.length, Number(input), 'dom.paint_bar must run once per bar');
+    return out;
+  }
+  return exports[preset.exportName](Number(input));
+}
+
+test('compiles and validates equivalence for all 4 curated WAT presets', async () => {
+  for (const preset of WAT_PRESETS) {
+    const compiled = compileWat(preset.wat);
+    assert.equal(compiled.wasm[0], 0x00);
+    assert.equal(compiled.wasm[1], 0x61);
+    assert.equal(compiled.wasm[2], 0x73);
+    assert.equal(compiled.wasm[3], 0x6d);
+    assert.ok(compiled.sections.length >= 4, `${preset.id} should emit structured sections`);
+
+    for (const input of preset.testInputs) {
+      const wasmVal = await runPresetVector(preset, input);
+      const jsVal = runJsReference(preset.id, input, { seed: 7 });
+      if (typeof jsVal === 'number' && !Number.isInteger(jsVal)) {
+        assert.ok(
+          Math.abs(wasmVal - jsVal) < 1e-6,
+          `${preset.id}(${input}): expected ${jsVal}, got ${wasmVal}`
+        );
+      } else {
+        assert.equal(wasmVal, jsVal, `${preset.id}(${input}) mismatch`);
+      }
+    }
+  }
 });
 
-test("compiled .wasm validates under WebAssembly.instantiate and computes metrics accurately", async () => {
-  const wasmBytes = buildStreamCoreWasm();
-  assert.ok(wasmBytes.byteLength < 512, `Expected compact wasm binary < 512B, got ${wasmBytes.byteLength}`);
+test('synthesizes, compiles, and verifies all 4 Spec-to-WAT algorithms', async () => {
+  const configs = [
+    { algorithm: 'sum-squares', factor: 11, modulo: 131 },
+    { algorithm: 'xor-checksum', factor: 9, modulo: 73 },
+    { algorithm: 'threshold-count', factor: 13, modulo: 89 },
+    { algorithm: 'collatz-steps', factor: 7, modulo: 97 },
+  ];
 
-  const { instance } = await WebAssembly.instantiate(wasmBytes);
-  const { memory, analyze_utf8, diff_prefix } = instance.exports;
+  for (const cfg of configs) {
+    const synth = generateWatFromSpec(cfg);
+    const { wasm } = compileWat(synth.wat);
+    const { instance } = await WebAssembly.instantiate(wasm);
+    for (const input of synth.testInputs) {
+      const wasmOut = instance.exports.evaluate(input);
+      const jsOut = runJsReference(synth.id, input, cfg);
+      assert.equal(wasmOut, jsOut, `${cfg.algorithm}(${input}) mismatch`);
+    }
+  }
+});
 
-  const sample = "# Heading One\nalpha beta gamma\n# Second\ndelta";
-  const encoded = new TextEncoder().encode(sample);
-  const mem = new Uint8Array(memory.buffer);
-  mem.set(encoded, 256);
+test('supports flat instruction syntax and active data segments', async () => {
+  const flatWat = `(module
+    (memory (export "memory") 1)
+    (data (i32.const 16) "OK")
+    (func (export "read_magic") (result i32)
+      i32.const 16
+      i32.load8_u
+      i32.const 17
+      i32.load8_u
+      i32.add
+    )
+  )`;
+  const { wasm } = compileWat(flatWat);
+  const { instance } = await WebAssembly.instantiate(wasm);
+  assert.equal(instance.exports.read_magic(), 79 + 75);
+});
 
-  const wordReturn = analyze_utf8(256, encoded.length);
-  const metrics = new Int32Array(memory.buffer, 0, 5);
+test('estimateMetrics reports positive byte and token counts', () => {
+  const p = WAT_PRESETS[0];
+  const m = estimateMetrics(p.wat, p.jsDisplay);
+  assert.ok(m.watBytes > 100);
+  assert.ok(m.watEstTokens > 20);
+  assert.ok(m.jsBytes > 50);
+  assert.ok(m.jsEstTokens > 10);
+});
 
-  assert.equal(wordReturn, 9);
-  assert.equal(metrics[0], encoded.length);
-  assert.equal(metrics[1], 9); // words ('#', Heading, One, alpha, beta, gamma, '#', Second, delta)
-  assert.equal(metrics[2], 4); // lines
-  assert.equal(metrics[3], 2); // '#' headings
-  assert.notEqual(metrics[4], 0); // non-zero fnv1a hash
+test('malformed WAT throws descriptive WatCompileError with source location', () => {
+  assert.throws(
+    () => compileWat('(module (func (export "bad") (result i32) (br $missing_lbl) (i32.const 1)))'),
+    (err) => err instanceof WatCompileError && /Unknown branch label/.test(err.message) && err.line === 1
+  );
 
-  // Identical buffers -> -1
-  const bufA = new TextEncoder().encode("https://aifoc.us/wat");
-  const bufB = new TextEncoder().encode("https://aifoc.us/web");
-  mem.set(bufA, 1024);
-  mem.set(bufA, 1536);
-  assert.equal(diff_prefix(1024, bufA.length, 1536, bufA.length), -1);
-
-  // Differ at index 18 ('a' vs 'e' in wat vs web)
-  mem.set(bufB, 1536);
-  assert.equal(diff_prefix(1024, bufA.length, 1536, bufB.length), 18);
-
-  // Prefix length mismatch -> min length
-  const shortBuf = new TextEncoder().encode("https://");
-  mem.set(shortBuf, 1536);
-  assert.equal(diff_prefix(1024, bufA.length, 1536, shortBuf.length), shortBuf.length);
+  assert.throws(
+    () => compileWat('(module (func (i32.const 1)'),
+    (err) => err instanceof WatCompileError && /Unclosed/.test(err.message)
+  );
 });
