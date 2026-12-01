@@ -554,6 +554,29 @@ export function estimateMetrics(watSource, jsSource) {
   };
 }
 
+export function injectSemanticBug(watSource) {
+  if (watSource.includes('(f64.const 0.0)')) {
+    return watSource.replace('(f64.const 0.0)', '(f64.const 1.0)');
+  }
+  if (watSource.includes('(i32.const 16777619)')) {
+    return watSource.replace('(i32.const 16777619)', '(i32.const 16777620)');
+  }
+  if (watSource.includes('(i32.const 29)')) {
+    return watSource.replace('(i32.const 29)', '(i32.const 31)');
+  }
+  const initAccRe = /\(local\.set \$(count|acc|hits|total|h) \(i32\.const (-?\d+)\)\)/;
+  if (initAccRe.test(watSource)) {
+    return watSource.replace(initAccRe, (_match, name, rawNum) => {
+      const next = (Number.parseInt(rawNum, 10) || 0) + 1;
+      return `(local.set $${name} (i32.const ${next}))`;
+    });
+  }
+  return watSource.replace(/\(i32\.const (-?\d+)\)/, (_match, rawNum) => {
+    const next = (Number.parseInt(rawNum, 10) || 0) + 1;
+    return `(i32.const ${next})`;
+  });
+}
+
 function estimateTokenCount(source) {
   const tokens = source
     .replace(/;;.*$/gm, '')

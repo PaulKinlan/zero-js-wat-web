@@ -3,9 +3,11 @@ import {
   estimateMetrics,
   generateWatFromSpec,
   getPreset,
+  injectSemanticBug,
   runJsReference,
   WAT_PRESETS,
 } from '/lib/wat-presets.js';
+import { highlightElement } from '/lib/syntax-highlight.js';
 
 const SECTION_CLASS_MAP = {
   0: 'sec-0',
@@ -39,14 +41,16 @@ const els = {
   metricGateSub: document.getElementById('metric-gate-sub'),
   watEditor: document.getElementById('wat-editor'),
   compileBtn: document.getElementById('compile-btn'),
+  injectBugBtn: document.getElementById('inject-bug-btn'),
   resetBtn: document.getElementById('reset-btn'),
   compileStatus: document.getElementById('compile-status'),
   exportPill: document.getElementById('export-pill'),
-  jsOracle: document.getElementById('js-oracle'),
+  jsOracleCode: document.getElementById('js-oracle-code'),
   gateCountPill: document.getElementById('gate-count-pill'),
   equivTbody: document.getElementById('equiv-tbody'),
   raceBtn: document.getElementById('race-btn'),
   raceBars: document.getElementById('race-bars'),
+  raceSummary: document.getElementById('race-summary'),
   domStage: document.getElementById('dom-bridge-stage'),
   domCalls: document.getElementById('dom-bridge-calls'),
   domBars: document.getElementById('dom-bridge-bars'),
@@ -54,13 +58,14 @@ const els = {
   sectionPills: document.getElementById('section-pills'),
   hexDump: document.getElementById('hex-dump'),
   edgeMeta: document.getElementById('edge-meta'),
-  edgeJson: document.getElementById('edge-json'),
+  edgeJsonCode: document.getElementById('edge-json-code'),
 };
 
 const state = {
   mode: 'preset',
   activeItem: WAT_PRESETS[0],
   spec: { algorithm: 'sum-squares', factor: 7, modulo: 97 },
+  verifySeq: 0,
 };
 
 // Progressive fallback for Invoker Commands (`commandfor`) in older browsers
@@ -89,6 +94,13 @@ function clearNode(node) {
   while (node.firstChild) node.removeChild(node.firstChild);
 }
 
+function highlightStaticCodeBlocks() {
+  const blocks = document.querySelectorAll('pre.blueprint-code code');
+  for (const codeEl of blocks) {
+    highlightElement(codeEl, codeEl.textContent, codeEl.dataset.lang || 'auto');
+  }
+}
+
 function setActiveTabButton(presetId) {
   const buttons = els.presetTabs.querySelectorAll('.tab-btn');
   for (const btn of buttons) {
@@ -106,7 +118,7 @@ function loadPreset(presetId) {
   els.activeQuestion.textContent = preset.question;
   els.activeSummary.textContent = preset.summary;
   els.watEditor.value = preset.wat;
-  els.jsOracle.textContent = preset.jsDisplay;
+  highlightElement(els.jsOracleCode, preset.jsDisplay, 'js');
   els.exportPill.textContent = `export "${preset.exportName}"`;
   compileAndVerifyAll();
 }
@@ -122,21 +134,25 @@ function loadSynthesizedSpec() {
   state.activeItem = synth;
   setActiveTabButton(null);
   els.activeQuestion.textContent =
-    'Can an agent synthesize parameterized .wat from a narrow spec and validate it with a JS oracle?';
+    'Can a parameterized spec synthesize .wat at runtime and pass an automated JS equivalence gate?';
   els.activeSummary.textContent =
     `Generated \`${synth.spec.algorithm}\` (factor=${synth.spec.factor}, modulo=${synth.spec.modulo}) as raw S-expressions, compiled live to binary .wasm, and verified against the reference JS implementation.`;
   els.watEditor.value = synth.wat;
-  els.jsOracle.textContent = synth.jsDisplay;
+  highlightElement(els.jsOracleCode, synth.jsDisplay, 'js');
   els.exportPill.textContent = `export "${synth.exportName}"`;
   compileAndVerifyAll();
 }
 
 function updateSourceMetrics(watSource, compiled) {
   const metrics = estimateMetrics(watSource, state.activeItem.jsDisplay);
+  const ratio =
+    metrics.jsEstTokens > 0
+      ? (metrics.watEstTokens / metrics.jsEstTokens).toFixed(2)
+      : '—';
   els.metricWatSize.textContent = `${metrics.watBytes} B`;
-  els.metricWatTokens.textContent = `Est. LLM tokens: ${metrics.watEstTokens}`;
+  els.metricWatTokens.textContent = `Est. tokens: ${metrics.watEstTokens} (${ratio}x JS)`;
   els.metricJsSize.textContent = `${metrics.jsBytes} B`;
-  els.metricJsTokens.textContent = `Est. LLM tokens: ${metrics.jsEstTokens}`;
+  els.metricJsTokens.textContent = `Est. tokens: ${metrics.jsEstTokens}`;
   if (compiled) {
     els.metricWasmBytes.textContent = `${compiled.byteLength} B`;
     els.metricCompileMs.textContent = `Compiled in ${compiled.compileMs} ms`;
@@ -151,7 +167,7 @@ function resolvePrimaryExport(exportsObj, preferredName) {
   return null;
 }
 
-function invokeTarget(item, wasmExports, input, specConfig, domSink) {
+function invokeTarget(item, wasmExports, input, _specConfig, domSink) {
   const fn = resolvePrimaryExport(wasmExports, item.exportName);
   if (!fn) throw new Error(`No exported function \`${item.exportName}\` found`);
 
@@ -195,6 +211,42 @@ function formatValue(v) {
   return String(v);
 }
 
+function renderFailClosedGate(passed, total) {
+  clearNode(els.raceBars);
+  const banner = createEl('div', 'fail-closed-banner');
+  banner.appendChild(
+    createEl(
+      'strong',
+      '',
+      `Fail-closed gate blocked execution (${passed}/${total} test vectors matched)`
+    )
+  );
+  banner.appendChild(
+    createEl(
+      'p',
+      '',
+      'The .wat compiled to valid WebAssembly bytes, but output diverged from the JS oracle. Benchmark execution and DOM host-import commits stay blocked until all vectors match or you click Reset.'
+    )
+  );
+  els.raceBars.appendChild(banner);
+  els.raceSummary.textContent = '';
+
+  if (state.activeItem.id === 'dom-bridge') {
+    els.domStage.hidden = false;
+    clearNode(els.domBars);
+    els.domBars.appendChild(
+      createEl(
+        'div',
+        'dom-blocked-note',
+        'DOM commit blocked: dom.paint_bar events were discarded because the equivalence gate failed closed.'
+      )
+    );
+    els.domCalls.textContent = '0 host commits (blocked)';
+  } else {
+    els.domStage.hidden = true;
+  }
+}
+
 async function compileAndVerifyAll() {
   const watSource = els.watEditor.value;
   let compiled;
@@ -207,8 +259,10 @@ async function compileAndVerifyAll() {
     els.gateCard.className = 'metric-card is-fail';
     els.metricGateStatus.textContent = 'Compile Error';
     els.metricGateSub.textContent = 'Fix syntax before executing Wasm';
+    els.gateCountPill.textContent = '0 / 0 passed';
     clearNode(els.equivTbody);
     clearNode(els.raceBars);
+    els.raceSummary.textContent = '';
     els.domStage.hidden = true;
     verifyOnWorker(watSource, null);
     return;
@@ -234,6 +288,12 @@ async function compileAndVerifyAll() {
     els.gateCard.className = 'metric-card is-fail';
     els.metricGateStatus.textContent = 'Validation Failed';
     els.metricGateSub.textContent = 'Rejected by browser Wasm verifier';
+    els.gateCountPill.textContent = '0 / 0 passed';
+    clearNode(els.equivTbody);
+    clearNode(els.raceBars);
+    els.raceSummary.textContent = '';
+    els.domStage.hidden = true;
+    verifyOnWorker(watSource, compiled);
     return;
   }
 
@@ -280,10 +340,18 @@ async function compileAndVerifyAll() {
   const allPassed = passed === total;
   els.gateCountPill.textContent = `${passed} / ${total} passed`;
   els.gateCard.className = `metric-card ${allPassed ? 'is-pass' : 'is-fail'}`;
-  els.metricGateStatus.textContent = allPassed ? `PASS (${passed}/${total})` : `FAIL (${passed}/${total})`;
+  els.metricGateStatus.textContent = allPassed
+    ? `PASS (${passed}/${total})`
+    : `FAIL-CLOSED (${passed}/${total})`;
   els.metricGateSub.textContent = allPassed
     ? 'Compiled .wasm matches JS oracle on all vectors'
-    : 'Semantic mismatch detected by Equivalence Gate';
+    : 'Execution and DOM commit blocked on divergence';
+
+  if (!allPassed) {
+    renderFailClosedGate(passed, total);
+    verifyOnWorker(watSource, compiled);
+    return;
+  }
 
   if (state.activeItem.id === 'dom-bridge') {
     renderDomBars(domEvents);
@@ -316,7 +384,6 @@ async function runRace(watSource, precompiled) {
   const inputVal = item.raceInput;
   const spec = state.spec;
 
-  // Prepare reusable buffers outside timing loop
   let utf8Bytes = null;
   let vecA = null;
   let vecB = null;
@@ -385,8 +452,12 @@ async function runRace(watSource, precompiled) {
   }
   const warmJsMs = performance.now() - jsStart;
 
-  // Prevent unused elimination
-  if (wasmSink === Number.NaN && jsSink === Number.NaN) console.log(precompiled.byteLength);
+  if (Number.isNaN(wasmSink) && Number.isNaN(jsSink)) console.log(precompiled.byteLength);
+
+  const warmWasmLabel =
+    item.id === 'dom-bridge'
+      ? `Warm .wasm + dom.paint_bar (${iterations} runs, ${iterations * inputVal} crossings)`
+      : `Warm .wasm (${iterations} runs, n=${inputVal})`;
 
   renderRaceBars([
     {
@@ -396,7 +467,7 @@ async function runRace(watSource, precompiled) {
       note: `${coldMs.toFixed(2)} ms`,
     },
     {
-      label: `Warm .wasm (${iterations} runs, n=${inputVal})`,
+      label: warmWasmLabel,
       ms: warmWasmMs,
       cls: 'wasm',
       note: `${warmWasmMs.toFixed(2)} ms`,
@@ -408,6 +479,20 @@ async function runRace(watSource, precompiled) {
       note: `${warmJsMs.toFixed(2)} ms`,
     },
   ]);
+
+  const safeWasm = Math.max(0.001, warmWasmMs);
+  const safeJs = Math.max(0.001, warmJsMs);
+  if (item.id === 'dom-bridge') {
+    const ratio = (safeWasm / safeJs).toFixed(2);
+    els.raceSummary.textContent = `Host-import boundary note: ${iterations * inputVal} Wasm -> JS calls crossed dom.paint_bar (${ratio}x warm JS time, plus ${coldMs.toFixed(2)} ms cold compile).`;
+  } else if (warmWasmMs < warmJsMs) {
+    const speedup = (safeJs / safeWasm).toFixed(2);
+    const totalWithCold = (coldMs + warmWasmMs).toFixed(2);
+    els.raceSummary.textContent = `Warm Wasm ran ${speedup}x faster than warm JS; including ${coldMs.toFixed(2)} ms cold compile, total is ${totalWithCold} ms vs ${warmJsMs.toFixed(2)} ms JS.`;
+  } else {
+    const ratio = (safeWasm / safeJs).toFixed(2);
+    els.raceSummary.textContent = `Warm JS matched or outran warm Wasm (${ratio}x) on this workload, before adding ${coldMs.toFixed(2)} ms cold .wat compile latency.`;
+  }
 }
 
 function renderRaceBars(rows) {
@@ -476,6 +561,7 @@ function renderHexInspector(compiled) {
 }
 
 async function verifyOnWorker(watSource, localCompiled) {
+  const seq = ++state.verifySeq;
   els.edgeMeta.textContent = 'Sending to POST /api/compile-wat...';
   try {
     const res = await fetch('/api/compile-wat', {
@@ -484,6 +570,7 @@ async function verifyOnWorker(watSource, localCompiled) {
       body: JSON.stringify({ wat: watSource }),
     });
     const payload = await res.json();
+    if (seq !== state.verifySeq) return;
     const previewPayload = {
       ...payload,
       wasmBase64:
@@ -491,7 +578,7 @@ async function verifyOnWorker(watSource, localCompiled) {
           ? `${payload.wasmBase64.slice(0, 48)}... (${payload.wasmBase64.length} chars)`
           : undefined,
     };
-    els.edgeJson.textContent = JSON.stringify(previewPayload, null, 2);
+    highlightElement(els.edgeJsonCode, JSON.stringify(previewPayload, null, 2), 'json');
     if (res.ok && localCompiled && payload.byteLength === localCompiled.byteLength) {
       els.edgeMeta.textContent = `Match: Browser ${localCompiled.byteLength}B === Worker ${payload.byteLength}B (${payload.compileMs}ms)`;
     } else if (!res.ok) {
@@ -500,8 +587,9 @@ async function verifyOnWorker(watSource, localCompiled) {
       els.edgeMeta.textContent = `Worker compiled ${payload.byteLength}B`;
     }
   } catch (err) {
+    if (seq !== state.verifySeq) return;
     els.edgeMeta.textContent = 'Worker request failed';
-    els.edgeJson.textContent = String(err);
+    highlightElement(els.edgeJsonCode, String(err), 'plain');
   }
 }
 
@@ -520,6 +608,11 @@ els.compileBtn.addEventListener('click', () => {
   compileAndVerifyAll();
 });
 
+els.injectBugBtn.addEventListener('click', () => {
+  els.watEditor.value = injectSemanticBug(els.watEditor.value);
+  compileAndVerifyAll();
+});
+
 els.resetBtn.addEventListener('click', () => {
   els.watEditor.value = state.activeItem.wat;
   compileAndVerifyAll();
@@ -529,4 +622,5 @@ els.raceBtn.addEventListener('click', () => {
   compileAndVerifyAll();
 });
 
+highlightStaticCodeBlocks();
 loadPreset(WAT_PRESETS[0].id);

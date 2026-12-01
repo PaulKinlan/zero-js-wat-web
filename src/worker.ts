@@ -7,7 +7,7 @@ interface Env {
 
 const MAX_WAT_BYTES = 32 * 1024;
 
-const SECURITY_HEADERS: Record<string, string> = {
+export const SECURITY_HEADERS: Record<string, string> = {
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'strict-origin-when-cross-origin',
   'Content-Security-Policy': [
@@ -17,6 +17,9 @@ const SECURITY_HEADERS: Record<string, string> = {
     "font-src 'self' https://fonts.gstatic.com",
     "img-src 'self' data:",
     "connect-src 'self'",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
     "frame-ancestors 'self' https://aifoc.us https://*.aifoc.us http://localhost:* http://127.0.0.1:*",
   ].join('; '),
 };
@@ -39,7 +42,7 @@ function escapeHtml(text: string): string {
     .replaceAll("'", '&#39;');
 }
 
-function renderHtml(): string {
+export function renderHtml(): string {
   const initialPreset = WAT_PRESETS[0];
   const initialCompile = compileWat(initialPreset.wat);
   const presetTabs = WAT_PRESETS.map(
@@ -52,7 +55,7 @@ function renderHtml(): string {
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Live .wat-to-.wasm Compiler &amp; Equivalence Lab — zero-js-wat-web</title>
+  <title>Live .wat-to-.wasm Compiler &amp; Equivalence Gate — zero-js-wat-web</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&display=swap" rel="stylesheet" />
@@ -63,10 +66,10 @@ function renderHtml(): string {
     <header class="masthead">
       <div class="masthead-top">
         <div class="brand-lockup">
-          <span class="kicker">Web &times; AI Architecture Lab · 05</span>
-          <h1>Live <code>.wat</code>-to-<code>.wasm</code> On-the-Fly Compiler &amp; Equivalence Gate</h1>
+          <span class="kicker">Web &times; AI Architecture Lab · Local Compute</span>
+          <h1>Live <code>.wat</code>-to-<code>.wasm</code> Compiler &amp; Equivalence Gate</h1>
           <p class="subtitle">
-            Companion workbench for <a href="https://aifoc.us/wat-the-heck/" target="_blank" rel="noopener">WAT the heck?</a> — investigating what happens when an AI model emits compact WebAssembly Text (<code>.wat</code>) instead of JavaScript: live compilation from S-expressions, equivalence test gates as a trust boundary, cold-start vs. warm-loop speedups, and the host-import boundary required to touch the DOM.
+            Companion experiment for <a href="https://aifoc.us/wat-the-heck/" target="_blank" rel="noopener">WAT the heck?</a> — compiles compact WebAssembly Text (<code>.wat</code>) S-expressions to binary <code>.wasm</code> at runtime in the browser and on a Cloudflare Worker, enforces a fail-closed <code>Wasm(x) === JS(x)</code> equivalence gate, races cold compilation against warm loops, and isolates DOM updates behind explicit host imports.
           </p>
         </div>
         <div class="masthead-actions">
@@ -85,9 +88,9 @@ function renderHtml(): string {
       </div>
 
       <div id="wat-explainer-popover" popover="auto" class="explainer-popover">
-        <h3>Why compile raw <code>.wat</code> live here?</h3>
-        <p>Earlier versions shipped a static precompiled binary. This workbench implements a zero-dependency S-expression compiler in JavaScript that parses any <code>(module ...)</code> text on the fly — both in your browser and on the Cloudflare Worker (<code>POST /api/compile-wat</code>) — then automatically checks every test vector against JS before racing execution speed.</p>
-        <p class="popover-note"><strong>Three claims tested directly below:</strong> (1) Does <code>.wat</code> take fewer LLM tokens than readable JS? (2) Can automated equivalence gates substitute for humans reading raw stack-machine code? (3) How quickly does cold compilation pay off vs. V8/SpiderMonkey JS JIT?</p>
+        <h3>Why compile raw <code>.wat</code> at runtime?</h3>
+        <p>Instead of shipping a precompiled static binary, this page runs a zero-dependency S-expression compiler in JavaScript that parses any <code>(module ...)</code> text on demand in both your browser and the Cloudflare Worker (<code>POST /api/compile-wat</code>), then checks every test vector against a JS reference oracle before allowing execution or benchmarking.</p>
+        <p class="popover-note"><strong>Three measurements exposed below:</strong> (1) Estimated token count of <code>.wat</code> vs. equivalent JS. (2) Fail-closed detection of semantic mismatches without manual stack-code review. (3) Cold compile + instantiate latency vs. warm Wasm and JS JIT loops, including DOM host-import crossings.</p>
       </div>
 
       <div class="pipeline-card">
@@ -98,20 +101,20 @@ function renderHtml(): string {
               background: #ffffff;
               border: 1px solid #e4ded2;
               border-radius: 10px;
-              padding: 16px 18px;
+              padding: 14px 16px;
               box-shadow: 0 1px 2px rgba(24, 24, 27, 0.04);
             }
             .hdr {
               display: flex;
               justify-content: space-between;
               align-items: baseline;
-              gap: 12px;
+              gap: 10px;
               margin-bottom: 10px;
               flex-wrap: wrap;
             }
             .title {
               font-family: 'Inter', system-ui, sans-serif;
-              font-size: 12px;
+              font-size: 11.5px;
               font-weight: 700;
               text-transform: uppercase;
               letter-spacing: 0.06em;
@@ -130,31 +133,31 @@ function renderHtml(): string {
           </style>
           <div class="card">
             <div class="hdr">
-              <span class="title">Execution Model: Prompt / Spec &rarr; Raw .wat &rarr; Binary .wasm &rarr; Automated Trust Gate</span>
-              <span class="badge">Declarative Shadow DOM · Zero Third-Party Bundler</span>
+              <span class="title">Execution Model: Spec &rarr; Raw .wat &rarr; Binary .wasm &rarr; Fail-Closed Equivalence Gate</span>
+              <span class="badge">Declarative Shadow DOM · Zero External Compiler</span>
             </div>
-            <svg viewBox="0 0 920 112" role="img" aria-label="Pipeline diagram from model prompt to wat text, live S-expression compiler, binary wasm, equivalence test oracle, and JS race or DOM host bridge">
+            <svg viewBox="0 0 920 112" role="img" aria-label="Pipeline diagram from spec to wat text, live S-expression compiler, binary wasm, fail-closed equivalence test oracle, and JS race or DOM host bridge">
               <defs>
                 <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
                   <path d="M 0 1 L 10 5 L 0 9 z" fill="#71717a" />
                 </marker>
               </defs>
               <rect x="8" y="16" width="152" height="78" rx="8" fill="#f6f3ec" stroke="#d6d0c4" />
-              <text x="84" y="42" text-anchor="middle" font-family="Inter,sans-serif" font-size="11" font-weight="700" fill="#18181b">1. Prompt / Spec</text>
+              <text x="84" y="42" text-anchor="middle" font-family="Inter,sans-serif" font-size="11" font-weight="700" fill="#18181b">1. Spec / Edit</text>
               <text x="84" y="60" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="10" fill="#52525b">algorithm, factor,</text>
               <text x="84" y="75" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="10" fill="#52525b">modulo or raw edit</text>
 
               <line x1="162" y1="55" x2="188" y2="55" stroke="#71717a" stroke-width="1.6" marker-end="url(#arrow)" />
 
               <rect x="192" y="16" width="160" height="78" rx="8" fill="#faf8f3" stroke="#d6d0c4" />
-              <text x="272" y="42" text-anchor="middle" font-family="Inter,sans-serif" font-size="11" font-weight="700" fill="#18181b">2. Generated .wat</text>
+              <text x="272" y="42" text-anchor="middle" font-family="Inter,sans-serif" font-size="11" font-weight="700" fill="#18181b">2. Raw .wat</text>
               <text x="272" y="60" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="10" fill="#0f766e">(module (func ...))</text>
               <text x="272" y="75" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="10" fill="#52525b">S-expr stack IR</text>
 
               <line x1="354" y1="55" x2="380" y2="55" stroke="#71717a" stroke-width="1.6" marker-end="url(#arrow)" />
 
               <rect x="384" y="16" width="166" height="78" rx="8" fill="#f0fdfa" stroke="#5eead4" />
-              <text x="467" y="42" text-anchor="middle" font-family="Inter,sans-serif" font-size="11" font-weight="700" fill="#0f766e">3. On-the-Fly Compiler</text>
+              <text x="467" y="42" text-anchor="middle" font-family="Inter,sans-serif" font-size="11" font-weight="700" fill="#0f766e">3. Runtime Compiler</text>
               <text x="467" y="60" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="10" fill="#115e59">Type + Code + LEB128</text>
               <text x="467" y="75" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="10" fill="#115e59">Browser &amp; CF Worker</text>
 
@@ -162,206 +165,57 @@ function renderHtml(): string {
 
               <rect x="582" y="16" width="150" height="78" rx="8" fill="#18181b" stroke="#27272a" />
               <text x="657" y="42" text-anchor="middle" font-family="Inter,sans-serif" font-size="11" font-weight="700" fill="#fafafa">4. Binary .wasm</text>
-              <text x="657" y="60" text-anchor="middle" font-family="JetBrains+Mono,monospace" font-size="10" fill="#a7f3d0">00 61 73 6d ...</text>
+              <text x="657" y="60" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="10" fill="#a7f3d0">00 61 73 6d ...</text>
               <text x="657" y="75" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="10" fill="#d4d4d8">Typed host imports</text>
 
               <line x1="734" y1="55" x2="760" y2="55" stroke="#71717a" stroke-width="1.6" marker-end="url(#arrow)" />
 
               <rect x="764" y="16" width="148" height="78" rx="8" fill="#fffbeb" stroke="#fcd34d" />
-              <text x="838" y="40" text-anchor="middle" font-family="Inter,sans-serif" font-size="11" font-weight="700" fill="#92400e">5. Trust &amp; Race</text>
+              <text x="838" y="40" text-anchor="middle" font-family="Inter,sans-serif" font-size="11" font-weight="700" fill="#92400e">5. Gate &amp; Race</text>
               <text x="838" y="57" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="10" fill="#78350f">Wasm(x) === JS(x)</text>
-              <text x="838" y="72" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="10" fill="#78350f">Cold vs Warm latency</text>
+              <text x="838" y="72" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="10" fill="#78350f">Fail-closed on diff</text>
               <text x="838" y="86" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="9.5" fill="#92400e">+ DOM Import Sink</text>
             </svg>
           </div>
         </template>
       </div>
-
-      <section class="walkthrough-strip" aria-label="Three things to try">
-        <div class="walkthrough-item">
-          <span class="step-num">01</span>
-          <div>
-            <strong>Synthesize fresh <code>.wat</code> from a spec</strong>
-            <p>Change algorithm, factor, or modulo below and click <em>Synthesize &amp; Compile</em> to emit brand-new WebAssembly text and binary bytes on the spot.</p>
-          </div>
-        </div>
-        <div class="walkthrough-item">
-          <span class="step-num">02</span>
-          <div>
-            <strong>Break the Equivalence Gate on purpose</strong>
-            <p>Edit a constant or instruction in the <code>.wat</code> editor and hit <em>Compile &amp; Verify</em> — watch the automated oracle catch semantic divergence even when the module still compiles cleanly.</p>
-          </div>
-        </div>
-        <div class="walkthrough-item">
-          <span class="step-num">03</span>
-          <div>
-            <strong>Inspect the Wasm-to-DOM Host Boundary</strong>
-            <p>Switch to <em>DOM Host-Import Boundary</em> to watch compiled Wasm push bar updates across an explicit <code>(import "dom" "paint_bar")</code> capability gate.</p>
-          </div>
-        </div>
-      </section>
     </header>
 
     <main class="workspace">
-      <section class="why-callout" aria-label="Why this lab exists and what it is useful for">
+      <section class="why-callout" aria-label="Hypothesis and experiment guide">
         <div class="why-callout-grid">
           <div class="why-callout-item">
-            <span class="why-label">Why this exists</span>
+            <span class="why-label">Hypothesis</span>
             <p>
-              Generating WebAssembly Text (<code>.wat</code>) directly raises practical engineering questions: token cost,
-              verifying unreviewed stack code via property checks, compilation overhead, and strict host-import DOM boundaries.
+              Compiling compact <code>.wat</code> directly to <code>.wasm</code> at runtime, gated by an automated
+              <code>Wasm(x) === JS(x)</code> oracle, lets unreviewed stack instructions fail closed on semantic bugs
+              without external compiler toolchains.
             </p>
           </div>
           <div class="why-callout-item">
-            <span class="why-label">What it is good for</span>
+            <span class="why-label">Confirm / Falsify Signals</span>
             <p>
-              Compiling editable <code>.wat</code> into live <code>.wasm</code> bytes inside the browser, testing
-              <code>Wasm(x) === JS(x)</code> equivalence gates, benchmarking cold vs warm loops, and inspecting a
-              <code>dom.paint_bar</code> host-import boundary.
+              <strong>Confirm:</strong> live compilation emits valid <code>.wasm</code>, mismatches block execution and
+              DOM rendering, and pure CPU loops outrun JS. <strong>Falsify:</strong> cold compile latency, token
+              verbosity, or DOM host-import crossings outweigh pure compute gains.
             </p>
           </div>
           <div class="why-callout-item">
-            <span class="why-label">What to try first</span>
+            <span class="why-label">What to Try</span>
             <p>
-              Click <strong>Synthesize &amp; Compile Fresh .wat</strong>, change a constant in the <code>.wat</code> editor
-              and click <strong>Compile &amp; Verify</strong> to watch the equivalence gate fail, then open the
-              <strong>DOM Host-Import Boundary</strong> tab.
+              1. Click <strong>Inject Bug</strong> to trigger the fail-closed equivalence gate.
+              2. Synthesize a new spec via <strong>Synthesize &amp; Compile .wat</strong>.
+              3. Open <strong>DOM Host-Import Boundary</strong> to inspect <code>dom.paint_bar</code> crossings.
             </p>
           </div>
         </div>
       </section>
+
       <nav class="lab-jump-bar" aria-label="Quick section navigation">
-        <a class="jump-pill jump-pill-code" href="#developer-code">&lt;/&gt; Code &amp; Page Setup</a>
-        <a class="jump-pill jump-pill-demo" href="#live-demo">&#9654; Skip to Live Interactive Demo</a>
+        <a class="jump-pill jump-pill-demo" href="#live-demo">&#9654; Live Interactive Workbench</a>
+        <a class="jump-pill jump-pill-code" href="#developer-code">&lt;/&gt; How This Is Set Up</a>
       </nav>
-      <section id="developer-code" class="dev-blueprint" aria-label="Developer code and future of web development blueprint">
-        <div class="blueprint-header">
-          <span class="blueprint-eyebrow">Developer Code &amp; Future of Web Development</span>
-          <h2>What You Actually Write With This Pattern</h2>
-          <p class="blueprint-intro">
-            Shipping generated JavaScript bundles forces human code review to guard against implicit global state and DOM side effects. Authoring or synthesizing compact WebAssembly Text (<code>.wat</code>) S-expressions lets the browser and Worker compile modules live to <code>.wasm</code>, gate semantic correctness via <code>Wasm(x) === JS(x)</code> property checks, and confine side effects to explicit host imports.
-          </p>
-          <div class="blueprint-files" aria-label="Real implementation source files">
-            <span class="blueprint-files-label">Real source files:</span>
-            <a class="blueprint-file-link" href="https://github.com/PaulKinlan/zero-js-wat-web/blob/main/src/worker.ts" target="_blank" rel="noopener noreferrer">src/worker.ts</a>
-            <a class="blueprint-file-link" href="https://github.com/PaulKinlan/zero-js-wat-web/blob/main/public/lib/wat-presets.js" target="_blank" rel="noopener noreferrer">public/lib/wat-presets.js</a>
-            <a class="blueprint-file-link" href="https://github.com/PaulKinlan/zero-js-wat-web/blob/main/public/lib/wat-compiler.js" target="_blank" rel="noopener noreferrer">public/lib/wat-compiler.js</a>
-            <a class="blueprint-file-link" href="https://github.com/PaulKinlan/zero-js-wat-web/blob/main/public/app.js" target="_blank" rel="noopener noreferrer">public/app.js</a>
-          </div>
-        </div>
-        <div class="blueprint-compare">
-          <div class="blueprint-col">
-            <span class="blueprint-col-label blueprint-label-today">Today's pattern (the friction)</span>
-            <pre class="code-view blueprint-code" tabindex="0"><code>// Generated JS bundle requires line-by-line review for ambient DOM access
-export function renderWidgetBars(count, seed) {
-  const out = document.getElementById("chart"); // Implicit global DOM access
-  for (let i = 0; i &lt; count; i++) {
-    const h = 16 + ((i * 29 + seed * 17) % 84);
-    const bar = document.createElement("div");
-    bar.textContent = String(h);
-    out.appendChild(bar); // Unbounded DOM mutation + ambient host capability
-  }
-}</code></pre>
-          </div>
-          <div class="blueprint-col">
-            <span class="blueprint-col-label blueprint-label-future">With this pattern (what you author)</span>
-            <pre class="code-view blueprint-code" tabindex="0"><code>;; public/lib/wat-presets.js — .wat bounded by explicit host import
-(module
-  (import "dom" "paint_bar" (func $paint_bar (param i32 i32 i32)))
-  (func (export "render_bars") (param $count i32) (param $seed i32) (result i32)
-    ;; Pure stack arithmetic over i32 locals; zero ambient DOM or fetch access
-    (call $paint_bar (local.get $i) (local.get $h) (i32.rem_u (local.get $i) (i32.const 3)))
-    (local.get $sum)
-  )
-)</code></pre>
-          </div>
-        </div>
-        <details class="blueprint-details blueprint-setup" open>
-          <summary>Complete Page Setup: Real Definition, HTML Markup &amp; Wiring</summary>
-          <p class="blueprint-setup-note">
-            Verbatim server-rendered HTML controls in <code>renderHtml()</code>, the complete <code>dom-bridge</code> <code>.wat</code> preset and <code>generateWatFromSpec()</code> configuration from <code>public/lib/wat-presets.js</code>, live <code>compileWat()</code> + equivalence checks in <code>public/app.js</code>, and <code>POST /api/compile-wat</code> in <code>src/worker.ts</code>.
-          </p>
-          <pre class="code-view blueprint-code" tabindex="0"><code>&lt;!-- 1. Page HTML Setup (rendered by renderHtml() in src/worker.ts) --&gt;
-&lt;form class="synth-bar" id="synth-form"&gt;
-  &lt;select id="spec-algorithm" name="algorithm"&gt;
-    &lt;option value="sum-squares"&gt;sum-squares&lt;/option&gt;
-    &lt;option value="xor-checksum"&gt;xor-checksum&lt;/option&gt;
-    &lt;option value="threshold-count"&gt;threshold-count&lt;/option&gt;
-    &lt;option value="collatz-steps"&gt;collatz-steps&lt;/option&gt;
-  &lt;/select&gt;
-  &lt;input id="spec-factor" name="factor" type="number" min="1" max="97" value="7" /&gt;
-  &lt;input id="spec-modulo" name="modulo" type="number" min="3" max="499" value="97" /&gt;
-&lt;/form&gt;
-&lt;textarea id="wat-editor" class="code-editor"&gt;&lt;/textarea&gt;
-&lt;tbody id="equiv-tbody"&gt;&lt;/tbody&gt;
-&lt;div id="dom-bridge-bars" class="dom-bars"&gt;&lt;/div&gt;
-&lt;script type="module" src="/app.js"&gt;&lt;/script&gt;
 
-// 2. Concrete .wat Preset &amp; Spec-to-WAT Parameter Definition (public/lib/wat-presets.js)
-const DOM_BRIDGE_WAT = \`(module
-  (import "dom" "paint_bar" (func $paint_bar (param i32 i32 i32)))
-  (func (export "render_bars") (param $count i32) (param $seed i32) (result i32)
-    (local $i i32) (local $h i32) (local $sum i32)
-    (local.set $i (i32.const 0)) (local.set $sum (i32.const 0))
-    (block $done
-      (loop $step
-        (br_if $done (i32.ge_s (local.get $i) (local.get $count)))
-        (local.set $h (i32.add (i32.const 16) (i32.rem_u (i32.add (i32.mul (local.get $i) (i32.const 29)) (i32.mul (local.get $seed) (i32.const 17))) (i32.const 84))))
-        (call $paint_bar (local.get $i) (local.get $h) (i32.rem_u (local.get $i) (i32.const 3)))
-        (local.set $sum (i32.add (local.get $sum) (local.get $h)))
-        (local.set $i (i32.add (local.get $i) (i32.const 1))) (br $step)
-      )
-    )
-    (local.get $sum)
-  )
-)\`;
-const synth = generateWatFromSpec({ algorithm: "sum-squares", factor: 7, modulo: 97 });
-// Returns { id: "synth-sum-squares", exportName: "evaluate", wat, jsDisplay, testInputs: [0, 1, 5, 17, 64, 250], spec: { algorithm, factor, modulo } }
-
-// 3. Page Bootstrap, Live Equivalence Gate &amp; Worker Parity Route (public/app.js + src/worker.ts)
-const compiled = compileWat(els.watEditor.value);
-const { instance } = await WebAssembly.instantiate(compiled.wasm, {
-  dom: { paint_bar(index, heightPx, band) { domEvents.push({ index, heightPx, band }); } }
-});
-for (const input of state.activeItem.testInputs) {
-  const jsOut = runJsReference(state.activeItem.id, input, { ...state.spec, seed: 7 });
-  const wasmOut = invokeTarget(state.activeItem, instance.exports, input, state.spec, domEvents);
-  const match = wasmOut === jsOut;
-}
-// Edge parity check: POST /api/compile-wat in src/worker.ts compiles body.wat via compileWat(watSource)
-const res = await fetch("/api/compile-wat", {
-  method: "POST",
-  headers: { "Content-Type": "application/json" },
-  body: JSON.stringify({ wat: els.watEditor.value })
-});</code></pre>
-        </details>
-        <details class="blueprint-details">
-          <summary>Core Plumbing Required Today (Browser + Edge / Protocol Contract)</summary>
-          <pre class="code-view blueprint-code" tabindex="0"><code>// public/lib/wat-compiler.js, public/app.js &amp; src/worker.ts (POST /api/compile-wat)
-const synth = generateWatFromSpec({ algorithm: "sum-squares", factor: 7, modulo: 97 });
-const compiled = compileWat(synth.wat); // S-expr -&gt; .wasm (Type, Func, Code, Export sections)
-const { instance } = await WebAssembly.instantiate(compiled.wasm, {
-  dom: { paint_bar: (index, heightPx, band) =&gt; domEvents.push({ index, heightPx, band }) }
-});
-// Automated property oracle verifies Wasm(x) === JS(x) before trusting execution:
-const gateOk = testInputs.every((x) =&gt; instance.exports.evaluate(x) === runJsReference("synth", x));
-// Edge parity endpoint POST /api/compile-wat emits { byteLength, sections, imports, exports, wasmBase64 }</code></pre>
-        </details>
-        <div class="blueprint-shifts">
-          <div class="blueprint-shift-card">
-            <span class="blueprint-shift-label">What disappears</span>
-            <p>Unbounded generated JS bundles that mix arithmetic with ambient <code>window</code>/<code>document</code>/<code>fetch</code> access and require manual line-by-line security review.</p>
-          </div>
-          <div class="blueprint-shift-card">
-            <span class="blueprint-shift-label">What becomes explicit</span>
-            <p>Declared <code>(import "dom" "paint_bar")</code> host capabilities, verifiable <code>Wasm(x) === JS(x)</code> property test gates, and deterministic binary section layouts.</p>
-          </div>
-          <div class="blueprint-shift-card">
-            <span class="blueprint-shift-label">Platform gaps remaining</span>
-            <p>Passing strings and structured DOM payloads across Wasm linear memory still requires manual <code>TextEncoder</code> offsets until Component Model canonical ABI bindings ship natively.</p>
-          </div>
-        </div>
-      </section>
       <div id="live-demo" class="live-demo-anchor" tabindex="-1"></div>
 
       <section class="controls-bar" aria-label="Preset and Spec Controls">
@@ -371,26 +225,26 @@ const gateOk = testInputs.every((x) =&gt; instance.exports.evaluate(x) === runJs
         </div>
 
         <form class="synth-bar" id="synth-form">
-          <div class="section-label">On-the-Fly Spec-to-WAT Synthesizer</div>
+          <div class="section-label">Runtime Spec-to-WAT Synthesizer</div>
           <div class="synth-fields">
-            <label>
-              <span>Algorithm</span>
+            <div class="synth-field">
+              <label for="spec-algorithm">Algorithm</label>
               <select id="spec-algorithm" name="algorithm">
                 <option value="sum-squares">sum-squares</option>
                 <option value="xor-checksum">xor-checksum</option>
                 <option value="threshold-count">threshold-count</option>
                 <option value="collatz-steps">collatz-steps</option>
               </select>
-            </label>
-            <label>
-              <span>Factor</span>
+            </div>
+            <div class="synth-field">
+              <label for="spec-factor">Factor</label>
               <input id="spec-factor" name="factor" type="number" min="1" max="97" value="7" />
-            </label>
-            <label>
-              <span>Modulo</span>
+            </div>
+            <div class="synth-field">
+              <label for="spec-modulo">Modulo</label>
               <input id="spec-modulo" name="modulo" type="number" min="3" max="499" value="97" />
-            </label>
-            <button type="submit" class="primary-btn" id="synth-btn">Synthesize &amp; Compile Fresh .wat</button>
+            </div>
+            <button type="submit" class="primary-btn" id="synth-btn">Synthesize &amp; Compile .wat</button>
           </div>
         </form>
       </section>
@@ -404,12 +258,12 @@ const gateOk = testInputs.every((x) =&gt; instance.exports.evaluate(x) === runJs
         <article class="metric-card">
           <span class="metric-label">Raw .wat Size</span>
           <strong class="metric-value" id="metric-wat-size">—</strong>
-          <span class="metric-sub" id="metric-wat-tokens">Est. LLM tokens: —</span>
+          <span class="metric-sub" id="metric-wat-tokens">Est. tokens: —</span>
         </article>
         <article class="metric-card">
           <span class="metric-label">JS Reference Size</span>
           <strong class="metric-value" id="metric-js-size">—</strong>
-          <span class="metric-sub" id="metric-js-tokens">Est. LLM tokens: —</span>
+          <span class="metric-sub" id="metric-js-tokens">Est. tokens: —</span>
         </article>
         <article class="metric-card">
           <span class="metric-label">Compiled .wasm Binary</span>
@@ -432,10 +286,12 @@ const gateOk = testInputs.every((x) =&gt; instance.exports.evaluate(x) === runJs
             </div>
             <div class="panel-actions">
               <button type="button" class="secondary-btn" id="compile-btn">Compile &amp; Verify</button>
+              <button type="button" class="danger-btn-sm" id="inject-bug-btn">Inject Bug</button>
               <button type="button" class="ghost-btn-sm" id="reset-btn">Reset</button>
             </div>
           </div>
-          <textarea id="wat-editor" class="code-editor" spellcheck="false" aria-label="WAT source editor">${escapeHtml(initialPreset.wat)}</textarea>
+          <label class="sr-only" for="wat-editor">WebAssembly Text (.wat) source code</label>
+          <textarea id="wat-editor" class="code-editor" spellcheck="false">${escapeHtml(initialPreset.wat)}</textarea>
           <div id="compile-status" class="status-line" role="status" aria-live="polite">Ready.</div>
         </div>
 
@@ -443,11 +299,11 @@ const gateOk = testInputs.every((x) =&gt; instance.exports.evaluate(x) === runJs
           <div class="panel-hdr">
             <div>
               <h2>Equivalent JavaScript Oracle</h2>
-              <span class="panel-sub">Baseline implementation used for semantic verification &amp; speed racing</span>
+              <span class="panel-sub">Reference implementation used for semantic verification &amp; speed racing</span>
             </div>
             <span class="mono-pill" id="export-pill">export "${escapeHtml(initialPreset.exportName)}"</span>
           </div>
-          <pre id="js-oracle" class="code-readonly"><code>${escapeHtml(initialPreset.jsDisplay)}</code></pre>
+          <pre id="js-oracle" class="code-readonly" tabindex="0"><code id="js-oracle-code" data-lang="js">${escapeHtml(initialPreset.jsDisplay)}</code></pre>
         </div>
       </section>
 
@@ -456,7 +312,7 @@ const gateOk = testInputs.every((x) =&gt; instance.exports.evaluate(x) === runJs
           <div class="panel-hdr">
             <div>
               <h2>Equivalence Gate Results</h2>
-              <span class="panel-sub">Automated behavior check: catch subtle WAT bugs without reading stack code by eye</span>
+              <span class="panel-sub">Fail-closed behavior check: blocks execution if any test vector diverges</span>
             </div>
             <span class="mono-pill" id="gate-count-pill">0 / 0 passed</span>
           </div>
@@ -484,6 +340,7 @@ const gateOk = testInputs.every((x) =&gt; instance.exports.evaluate(x) === runJs
             <button type="button" class="secondary-btn" id="race-btn">Re-run Race</button>
           </div>
           <div id="race-bars" class="race-bars"></div>
+          <div id="race-summary" class="race-summary" aria-live="polite"></div>
           <div id="dom-bridge-stage" class="dom-stage" hidden>
             <div class="dom-stage-hdr">
               <span>Live Wasm Host-Import Output (<code>dom.paint_bar</code>)</span>
@@ -502,7 +359,7 @@ const gateOk = testInputs.every((x) =&gt; instance.exports.evaluate(x) === runJs
           </summary>
           <div class="inspector-body">
             <div id="section-pills" class="section-pills"></div>
-            <pre id="hex-dump" class="hex-dump" aria-label="Compiled WebAssembly binary hex dump"></pre>
+            <pre id="hex-dump" class="hex-dump" tabindex="0" aria-label="Compiled WebAssembly binary hex dump"></pre>
           </div>
         </details>
 
@@ -512,8 +369,8 @@ const gateOk = testInputs.every((x) =&gt; instance.exports.evaluate(x) === runJs
             <span class="summary-meta" id="edge-meta">Click Compile &amp; Verify to compare browser vs. edge output</span>
           </summary>
           <div class="inspector-body">
-            <p class="inspector-note">Every compile action sends the current <code>.wat</code> text to the Cloudflare Worker at <code>POST /api/compile-wat</code> to confirm identical section offsets and binary byte length outside the browser, plus serves compiled <code>application/wasm</code> from <code>/wasm/preset/&lt;id&gt;.wasm</code>.</p>
-            <pre id="edge-json" class="edge-json">Pending verification...</pre>
+            <p class="inspector-note">Every compile action sends the current <code>.wat</code> source to the Cloudflare Worker at <code>POST /api/compile-wat</code> to verify identical section offsets and binary byte length outside the browser, alongside live-compiled <code>application/wasm</code> endpoints at <code>/wasm/preset/&lt;id&gt;.wasm</code>.</p>
+            <pre id="edge-json" class="edge-json" tabindex="0"><code id="edge-json-code" data-lang="json">Pending verification...</code></pre>
           </div>
         </details>
 
@@ -543,6 +400,115 @@ const gateOk = testInputs.every((x) =&gt; instance.exports.evaluate(x) === runJs
           </div>
         </details>
       </section>
+
+      <section id="developer-code" class="dev-blueprint" aria-label="How this lab is set up">
+        <div class="blueprint-header">
+          <span class="blueprint-eyebrow">How This Is Set Up</span>
+          <h2>Compilation, Fail-Closed Gate &amp; Host-Import Boundary</h2>
+          <p class="blueprint-intro">
+            Generated JavaScript executes with ambient access to <code>window</code>, <code>document</code>, and <code>fetch</code>. Compiling WebAssembly Text (<code>.wat</code>) to <code>.wasm</code> at runtime restricts the module to linear memory and explicitly declared host imports, while an automated <code>Wasm(x) === JS(x)</code> equivalence check fails closed on semantic divergence.
+          </p>
+          <div class="blueprint-files" aria-label="Implementation source files">
+            <span class="blueprint-files-label">Source files:</span>
+            <a class="blueprint-file-link" href="https://github.com/PaulKinlan/zero-js-wat-web/blob/main/src/worker.ts" target="_blank" rel="noopener noreferrer">src/worker.ts</a>
+            <a class="blueprint-file-link" href="https://github.com/PaulKinlan/zero-js-wat-web/blob/main/public/lib/wat-compiler.js" target="_blank" rel="noopener noreferrer">public/lib/wat-compiler.js</a>
+            <a class="blueprint-file-link" href="https://github.com/PaulKinlan/zero-js-wat-web/blob/main/public/lib/wat-presets.js" target="_blank" rel="noopener noreferrer">public/lib/wat-presets.js</a>
+            <a class="blueprint-file-link" href="https://github.com/PaulKinlan/zero-js-wat-web/blob/main/public/app.js" target="_blank" rel="noopener noreferrer">public/app.js</a>
+          </div>
+        </div>
+        <div class="blueprint-compare">
+          <div class="blueprint-col">
+            <span class="blueprint-col-label blueprint-label-today">Ambient JavaScript DOM mutation</span>
+            <pre class="code-view blueprint-code" tabindex="0"><code data-lang="js">// Generated JS runs with ambient DOM and network authority
+export function renderWidgetBars(count, seed) {
+  const out = document.getElementById("chart"); // Ambient global DOM access
+  for (let i = 0; i &lt; count; i++) {
+    const h = 16 + ((i * 29 + seed * 17) % 84);
+    const bar = document.createElement("div");
+    bar.textContent = String(h);
+    out.appendChild(bar); // Direct DOM mutation without declared capability
+  }
+}</code></pre>
+          </div>
+          <div class="blueprint-col">
+            <span class="blueprint-col-label blueprint-label-future">Capability-imported .wat module</span>
+            <pre class="code-view blueprint-code" tabindex="0"><code data-lang="wat">;; public/lib/wat-presets.js — .wat bounded by explicit host import
+(module
+  (import "dom" "paint_bar" (func $paint_bar (param i32 i32 i32)))
+  (func (export "render_bars") (param $count i32) (param $seed i32) (result i32)
+    ;; Pure stack arithmetic over i32 locals; zero ambient DOM or fetch access
+    (call $paint_bar (local.get $i) (local.get $h) (i32.rem_u (local.get $i) (i32.const 3)))
+    (local.get $sum)
+  )
+)</code></pre>
+          </div>
+        </div>
+        <details class="blueprint-details blueprint-setup">
+          <summary>Complete Page Setup: HTML Controls, Fail-Closed Gate &amp; Worker Parity Route</summary>
+          <p class="blueprint-setup-note">
+            Matches the live markup in <code>renderHtml()</code> (<code>src/worker.ts</code>), <code>generateWatFromSpec()</code> (<code>public/lib/wat-presets.js</code>), and the fail-closed verification loop in <code>public/app.js</code>.
+          </p>
+          <pre class="code-view blueprint-code" tabindex="0"><code data-lang="js">&lt;!-- 1. Page HTML Setup (src/worker.ts) --&gt;
+&lt;form class="synth-bar" id="synth-form"&gt;
+  &lt;select id="spec-algorithm" name="algorithm"&gt;
+    &lt;option value="sum-squares"&gt;sum-squares&lt;/option&gt;
+    &lt;option value="xor-checksum"&gt;xor-checksum&lt;/option&gt;
+    &lt;option value="threshold-count"&gt;threshold-count&lt;/option&gt;
+    &lt;option value="collatz-steps"&gt;collatz-steps&lt;/option&gt;
+  &lt;/select&gt;
+  &lt;input id="spec-factor" name="factor" type="number" min="1" max="97" value="7" /&gt;
+  &lt;input id="spec-modulo" name="modulo" type="number" min="3" max="499" value="97" /&gt;
+&lt;/form&gt;
+&lt;textarea id="wat-editor" class="code-editor"&gt;&lt;/textarea&gt;
+&lt;tbody id="equiv-tbody"&gt;&lt;/tbody&gt;
+&lt;div id="dom-bridge-bars" class="dom-bars"&gt;&lt;/div&gt;
+&lt;script type="module" src="/app.js"&gt;&lt;/script&gt;
+
+// 2. Runtime Compilation + Fail-Closed Equivalence Gate (public/app.js)
+const compiled = compileWat(els.watEditor.value);
+const { instance } = await WebAssembly.instantiate(compiled.wasm, {
+  dom: {
+    paint_bar(index, heightPx, band) {
+      domEvents.push({ index, heightPx, band });
+    }
+  }
+});
+
+let passed = 0;
+for (const input of state.activeItem.testInputs) {
+  const jsOut = runJsReference(state.activeItem.id, input, { ...state.spec, seed: 7 });
+  const wasmOut = invokeTarget(state.activeItem, instance.exports, input, state.spec, domEvents);
+  if (wasmOut === jsOut) passed += 1;
+}
+
+if (passed !== state.activeItem.testInputs.length) {
+  // Fail closed: block DOM host-import commit and benchmark execution
+  renderFailClosedGate(passed, state.activeItem.testInputs.length);
+  return;
+}
+
+// 3. Edge Worker Parity Route (src/worker.ts -> POST /api/compile-wat)
+const res = await fetch("/api/compile-wat", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ wat: els.watEditor.value })
+});</code></pre>
+        </details>
+        <div class="blueprint-shifts">
+          <div class="blueprint-shift-card">
+            <span class="blueprint-shift-label">What is removed</span>
+            <p>External C/Rust compiler toolchains for small generated routines and ambient <code>window</code>/<code>document</code>/<code>fetch</code> access inside pure compute logic.</p>
+          </div>
+          <div class="blueprint-shift-card">
+            <span class="blueprint-shift-label">What becomes explicit</span>
+            <p>Declared <code>(import "dom" "paint_bar")</code> host capabilities, fail-closed <code>Wasm(x) === JS(x)</code> equivalence checks, and deterministic binary sections.</p>
+          </div>
+          <div class="blueprint-shift-card">
+            <span class="blueprint-shift-label">Remaining trade-offs</span>
+            <p>Raw <code>.wat</code> often uses more tokens than equivalent JS, cold compile latency must amortize across warm iterations, and DOM/string marshaling still crosses linear memory or JS host imports.</p>
+          </div>
+        </div>
+      </section>
     </main>
   </div>
   <script type="module" src="/app.js"></script>
@@ -570,7 +536,7 @@ export default {
         status: 200,
         headers: {
           'Content-Type': 'text/html; charset=utf-8',
-          'Cache-Control': 'no-store',
+          'Cache-Control': 'no-cache',
           ...SECURITY_HEADERS,
         },
       });
@@ -626,7 +592,7 @@ export default {
           status: 200,
           headers: {
             'Content-Type': 'text/plain; charset=utf-8',
-            'Cache-Control': 'no-store',
+            'Cache-Control': 'no-cache',
             ...SECURITY_HEADERS,
           },
         });
@@ -638,7 +604,7 @@ export default {
         status: 200,
         headers: {
           'Content-Type': 'application/wasm',
-          'Cache-Control': 'no-store',
+          'Cache-Control': 'no-cache',
           'X-Wat-Preset': preset.id,
           'X-Wat-Bytes': String(compiled.byteLength),
           'X-Wat-Compile-Ms': String(compiled.compileMs),
@@ -649,6 +615,7 @@ export default {
 
     const assetResponse = await env.ASSETS.fetch(request);
     const wrapped = new Response(assetResponse.body, assetResponse);
+    wrapped.headers.set('Cache-Control', 'no-cache');
     for (const [k, v] of Object.entries(SECURITY_HEADERS)) {
       if (!wrapped.headers.has(k)) {
         wrapped.headers.set(k, v);

@@ -4,6 +4,7 @@ import { compileWat, WatCompileError } from '../public/lib/wat-compiler.js';
 import {
   estimateMetrics,
   generateWatFromSpec,
+  injectSemanticBug,
   runJsReference,
   WAT_PRESETS,
 } from '../public/lib/wat-presets.js';
@@ -123,4 +124,35 @@ test('malformed WAT throws descriptive WatCompileError with source location', ()
     () => compileWat('(module (func (i32.const 1)'),
     (err) => err instanceof WatCompileError && /Unclosed/.test(err.message)
   );
+});
+
+test('injectSemanticBug produces valid .wasm that diverges from the JS oracle (fail-closed gate)', async () => {
+  for (const preset of WAT_PRESETS) {
+    const mutatedWat = injectSemanticBug(preset.wat);
+    assert.notEqual(mutatedWat, preset.wat, `${preset.id} WAT should be mutated`);
+    const mutatedPreset = { ...preset, wat: mutatedWat };
+    let mismatches = 0;
+    for (const input of preset.testInputs) {
+      const wasmVal = await runPresetVector(mutatedPreset, input);
+      const jsVal = runJsReference(preset.id, input, { seed: 7 });
+      const match =
+        typeof jsVal === 'number' && !Number.isInteger(jsVal)
+          ? Math.abs(wasmVal - jsVal) < 1e-6
+          : wasmVal === jsVal;
+      if (!match) mismatches += 1;
+    }
+    assert.ok(mismatches > 0, `${preset.id} mutated WAT must fail equivalence gate`);
+  }
+
+  for (const algorithm of ['sum-squares', 'xor-checksum', 'threshold-count', 'collatz-steps']) {
+    const cfg = { algorithm, factor: 7, modulo: 97 };
+    const synth = generateWatFromSpec(cfg);
+    const mutatedWat = injectSemanticBug(synth.wat);
+    const { wasm } = compileWat(mutatedWat);
+    const { instance } = await WebAssembly.instantiate(wasm);
+    const mismatches = synth.testInputs.filter(
+      (input) => instance.exports.evaluate(input) !== runJsReference(synth.id, input, cfg)
+    ).length;
+    assert.ok(mismatches > 0, `${algorithm} mutated WAT must fail equivalence gate`);
+  }
 });

@@ -40,3 +40,4 @@ export function generateWatFromSpec(config: WatSpecConfig): {
   spec: WatSpecConfig;
 };
 export function estimateMetrics(watSource: string, jsSource: string): WatMetrics;
+export function injectSemanticBug(watSource: string): string;
