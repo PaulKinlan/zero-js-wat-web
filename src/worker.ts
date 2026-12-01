@@ -361,6 +361,69 @@ function renderHtml(): string {
         </div>
       </section>
 
+      <section class="dev-blueprint" aria-label="Developer code and future of web development blueprint">
+        <div class="blueprint-header">
+          <span class="blueprint-eyebrow">Developer Code &amp; Future of Web Development</span>
+          <h2>What You Actually Write With This Pattern</h2>
+          <p class="blueprint-intro">
+            Shipping generated JavaScript bundles forces human code review to guard against implicit global state and DOM side effects. Authoring or synthesizing compact WebAssembly Text (<code>.wat</code>) S-expressions lets the browser and Worker compile modules live to <code>.wasm</code>, gate semantic correctness via <code>Wasm(x) === JS(x)</code> property checks, and confine side effects to explicit host imports.
+          </p>
+        </div>
+        <div class="blueprint-compare">
+          <div class="blueprint-col">
+            <span class="blueprint-col-label blueprint-label-today">Today's pattern (the friction)</span>
+            <pre class="code-view blueprint-code" tabindex="0"><code>// Generated JS bundle requires line-by-line review for ambient DOM access
+export function renderWidgetBars(count, seed) {
+  const out = document.getElementById("chart"); // Implicit global DOM access
+  for (let i = 0; i &lt; count; i++) {
+    const h = 16 + ((i * 29 + seed * 17) % 84);
+    const bar = document.createElement("div");
+    bar.textContent = String(h);
+    out.appendChild(bar); // Unbounded DOM mutation + ambient host capability
+  }
+}</code></pre>
+          </div>
+          <div class="blueprint-col">
+            <span class="blueprint-col-label blueprint-label-future">With this pattern (what you author)</span>
+            <pre class="code-view blueprint-code" tabindex="0"><code>;; public/lib/wat-presets.js — .wat bounded by explicit host import
+(module
+  (import "dom" "paint_bar" (func $paint_bar (param i32 i32 i32)))
+  (func (export "render_bars") (param $count i32) (param $seed i32) (result i32)
+    ;; Pure stack arithmetic over i32 locals; zero ambient DOM or fetch access
+    (call $paint_bar (local.get $i) (local.get $h) (i32.rem_u (local.get $i) (i32.const 3)))
+    (local.get $sum)
+  )
+)</code></pre>
+          </div>
+        </div>
+        <details class="blueprint-details" open>
+          <summary>Core Plumbing Required Today (Browser + Edge / Protocol Contract)</summary>
+          <pre class="code-view blueprint-code" tabindex="0"><code>// public/lib/wat-compiler.js, public/app.js &amp; src/worker.ts (POST /api/compile-wat)
+const synth = generateWatFromSpec({ algorithm: "sum-squares", factor: 7, modulo: 97 });
+const compiled = compileWat(synth.wat); // S-expr -&gt; .wasm (Type, Func, Code, Export sections)
+const { instance } = await WebAssembly.instantiate(compiled.wasm, {
+  dom: { paint_bar: (index, heightPx, band) =&gt; domEvents.push({ index, heightPx, band }) }
+});
+// Automated property oracle verifies Wasm(x) === JS(x) before trusting execution:
+const gateOk = testInputs.every((x) =&gt; instance.exports.evaluate(x) === runJsReference("synth", x));
+// Edge parity endpoint POST /api/compile-wat emits { byteLength, sections, imports, exports, wasmBase64 }</code></pre>
+        </details>
+        <div class="blueprint-shifts">
+          <div class="blueprint-shift-card">
+            <span class="blueprint-shift-label">What disappears</span>
+            <p>Unbounded generated JS bundles that mix arithmetic with ambient <code>window</code>/<code>document</code>/<code>fetch</code> access and require manual line-by-line security review.</p>
+          </div>
+          <div class="blueprint-shift-card">
+            <span class="blueprint-shift-label">What becomes explicit</span>
+            <p>Declared <code>(import "dom" "paint_bar")</code> host capabilities, verifiable <code>Wasm(x) === JS(x)</code> property test gates, and deterministic binary section layouts.</p>
+          </div>
+          <div class="blueprint-shift-card">
+            <span class="blueprint-shift-label">Platform gaps remaining</span>
+            <p>Passing strings and structured DOM payloads across Wasm linear memory still requires manual <code>TextEncoder</code> offsets until Component Model canonical ABI bindings ship natively.</p>
+          </div>
+        </div>
+      </section>
+
       <section class="inspector-accordion" aria-label="Low-Level Binary and Worker Inspectors">
         <details name="wat-inspector" open>
           <summary>
