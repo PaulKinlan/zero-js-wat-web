@@ -203,6 +203,34 @@ function renderHtml(): string {
     </header>
 
     <main class="workspace">
+      <section class="why-callout" aria-label="Why this lab exists and what it is useful for">
+        <div class="why-callout-grid">
+          <div class="why-callout-item">
+            <span class="why-label">Why this exists</span>
+            <p>
+              Generating WebAssembly Text (<code>.wat</code>) directly raises practical engineering questions: token cost,
+              verifying unreviewed stack code via property checks, compilation overhead, and strict host-import DOM boundaries.
+            </p>
+          </div>
+          <div class="why-callout-item">
+            <span class="why-label">What it is good for</span>
+            <p>
+              Compiling editable <code>.wat</code> into live <code>.wasm</code> bytes inside the browser, testing
+              <code>Wasm(x) === JS(x)</code> equivalence gates, benchmarking cold vs warm loops, and inspecting a
+              <code>dom.paint_bar</code> host-import boundary.
+            </p>
+          </div>
+          <div class="why-callout-item">
+            <span class="why-label">What to try first</span>
+            <p>
+              Click <strong>Synthesize &amp; Compile Fresh .wat</strong>, change a constant in the <code>.wat</code> editor
+              and click <strong>Compile &amp; Verify</strong> to watch the equivalence gate fail, then open the
+              <strong>DOM Host-Import Boundary</strong> tab.
+            </p>
+          </div>
+        </div>
+      </section>
+
       <section class="controls-bar" aria-label="Preset and Spec Controls">
         <div class="preset-group">
           <div class="section-label">Curated Explorations</div>
