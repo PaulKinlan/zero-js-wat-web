@@ -65,7 +65,7 @@ export function renderHtml(): string {
           <span class="kicker">Web &times; AI Architecture Lab · Local Compute</span>
           <h1>Live <code>.wat</code>-to-<code>.wasm</code> Compiler &amp; Equivalence Gate</h1>
           <p class="subtitle">
-            Companion experiment for <a href="https://aifoc.us/wat-the-heck/" target="_blank" rel="noopener noreferrer">WAT the heck?</a> — compiles compact WebAssembly Text (<code>.wat</code>) S-expressions to binary <code>.wasm</code> at runtime in the browser and on a Cloudflare Worker, enforces a fail-closed <code>Wasm(x) === JS(x)</code> scalar and host-import trace gate, races cold compilation against warm loops, and compares per-call DOM host imports against a batched linear-memory command buffer.
+            When AI models generate code directly in <a href="https://webassembly.github.io/spec/core/text/index.html" target="_blank" rel="noopener noreferrer">WebAssembly Text (<code>.wat</code>)</a> instead of JavaScript, nobody has to read stack instructions by hand if an automated test gate checks every output first. This lab compiles <code>.wat</code> to binary <code>.wasm</code> live in your browser and on a Cloudflare Worker, blocks bugs before anything runs, and measures whether runtime Wasm actually beats JavaScript. (Companion to <a href="https://aifoc.us/wat-the-heck/" target="_blank" rel="noopener noreferrer">WAT the heck?</a>)
           </p>
         </div>
         <div class="masthead-actions">
@@ -89,30 +89,30 @@ export function renderHtml(): string {
     </header>
 
     <main class="workspace">
-      <section class="why-callout" aria-label="Hypothesis and experiment guide">
+      <section class="why-callout" aria-label="Why this matters, what it opens up, and how the tests work">
         <div class="why-callout-grid">
           <div class="why-callout-item">
-            <span class="why-label">Hypothesis</span>
+            <span class="why-label">Why this matters</span>
             <p>
-              Compiling compact <code>.wat</code> directly to <code>.wasm</code> at runtime, gated by an automated
-              <code>Wasm(x) === JS(x)</code> scalar and host-import trace oracle, lets unreviewed stack instructions
-              fail closed on semantic bugs without external compiler toolchains.
+              Generated JavaScript gets automatic access to <code>window</code>, <code>document</code>, and <code>fetch</code>.
+              WebAssembly modules get none of that unless the host explicitly passes an import—making <code>.wat</code> a
+              tight sandbox if we can compile and verify it safely on the fly.
             </p>
           </div>
           <div class="why-callout-item">
-            <span class="why-label">Confirm / Falsify Signals</span>
+            <span class="why-label">What this opens up</span>
             <p>
-              <strong>Confirm:</strong> live compilation emits valid <code>.wasm</code>, scalar or side-effect
-              mismatches block execution and DOM rendering, and pure CPU loops outrun JS. <strong>Falsify:</strong>
-              cold compile latency, token verbosity, or per-bar DOM host-import crossings outweigh pure compute gains.
+              Generated <code>.wat</code> safety checks without a C or Rust build step: an automated oracle verifies both
+              return values (<code>Wasm(x) === JS(x)</code>) and DOM host-call traces before committing UI updates, while
+              exposing real token-cost and compile-time trade-offs against JS.
             </p>
           </div>
           <div class="why-callout-item">
-            <span class="why-label">What to Try</span>
+            <span class="why-label">How the tests work</span>
             <p>
-              1. Click <strong>Inject Bug</strong> to trigger the fail-closed scalar gate.
-              2. Open <strong>DOM Host-Import Boundary</strong> and click <strong>Inject DOM-Only Bug</strong> to test side-effect trace verification.
-              3. Compare per-bar <code>dom.paint_bar</code> crossings vs. the batched linear-memory command buffer.
+              Pick a preset or generate a custom <code>.wat</code> module, click <strong>Inject Bug</strong> to see the
+              gate fail closed, open <strong>DOM Host-Import Boundary</strong> to inject a DOM-only bug, and compare
+              per-call host imports against the batched <a href="https://developer.mozilla.org/en-US/docs/WebAssembly/Guides/JavaScript_interface/Memory" target="_blank" rel="noopener noreferrer">linear-memory</a> command buffer.
             </p>
           </div>
         </div>
@@ -472,6 +472,22 @@ for (let i = 0; i &lt; count; i++) {
           </div>
         </div>
       </section>
+
+      <details class="glossary-panel">
+        <summary>Key terms &amp; further reading</summary>
+        <dl class="glossary-list">
+          <dt><a href="https://webassembly.github.io/spec/core/text/index.html" target="_blank" rel="noopener noreferrer">WebAssembly Text Format (<code>.wat</code>) &#8599;</a></dt>
+          <dd>The human-readable S-expression text syntax for WebAssembly modules that compiles directly into binary <code>.wasm</code> bytes.</dd>
+          <dt><a href="https://developer.mozilla.org/en-US/docs/WebAssembly" target="_blank" rel="noopener noreferrer">WebAssembly (<code>.wasm</code>) Sandbox &#8599;</a></dt>
+          <dd>A portable binary instruction format that runs in an isolated linear memory with zero access to the DOM or network unless explicitly imported.</dd>
+          <dt><a href="https://developer.mozilla.org/en-US/docs/WebAssembly/Guides/JavaScript_interface/Memory" target="_blank" rel="noopener noreferrer">Linear Memory Command Buffer &#8599;</a></dt>
+          <dd>A shared <code>Int32Array</code> buffer where Wasm writes UI commands in one pass so JavaScript reads and renders them in a single boundary crossing.</dd>
+          <dt><a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/script-src" target="_blank" rel="noopener noreferrer">CSP <code>wasm-unsafe-eval</code> &#8599;</a></dt>
+          <dd>A strict Content Security Policy keyword that permits compiling WebAssembly binaries without enabling dynamic JavaScript code execution from strings.</dd>
+          <dt><a href="https://aifoc.us/wat-the-heck/" target="_blank" rel="noopener noreferrer">Equivalence &amp; Trace Oracle &#8599;</a></dt>
+          <dd>An automated check comparing both scalar outputs (<code>Wasm(x) === JS(x)</code>) and recorded host-import calls before committing results.</dd>
+        </dl>
+      </details>
     </main>
   </div>
   <script type="module" src="/app.js"></script>
