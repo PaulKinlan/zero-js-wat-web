@@ -2,8 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { compileWat, WatCompileError } from '../public/lib/wat-compiler.js';
 import {
+  compareDomTraces,
+  createFastJsRaceRunner,
+  DOM_BATCHED_COMMAND_BUFFER_WAT,
   estimateMetrics,
   generateWatFromSpec,
+  injectDomOnlyBug,
   injectSemanticBug,
   runJsReference,
   WAT_PRESETS,
@@ -155,4 +159,143 @@ test('injectSemanticBug produces valid .wasm that diverges from the JS oracle (f
     ).length;
     assert.ok(mismatches > 0, `${algorithm} mutated WAT must fail equivalence gate`);
   }
+});
+
+test('supports (func (type $t)) parameter indexing without repeated (param ...)', async () => {
+  const wat = `(module
+    (type $binop (func (param $a i32) (param $b i32) (result i32)))
+    (func (export "add_scaled") (type $binop)
+      (local $tmp i32)
+      (local.set $tmp (i32.mul (local.get 0) (i32.const 10)))
+      (i32.add (local.get $tmp) (local.get 1))
+    )
+  )`;
+  const { wasm } = compileWat(wat);
+  const { instance } = await WebAssembly.instantiate(wasm);
+  assert.equal(instance.exports.add_scaled(4, 2), 42);
+  assert.equal(instance.exports.add_scaled(7, 5), 75);
+
+  assert.throws(
+    () =>
+      compileWat(`(module
+        (type $one (func (param i32) (result i32)))
+        (func (export "bad") (type $one) (param i32 i32) (result i32)
+          (i32.add (local.get 0) (local.get 1))
+        )
+      )`),
+    (err) => err instanceof WatCompileError && /does not match referenced type/.test(err.message)
+  );
+});
+
+test('validates flat end $label matches opened block label', async () => {
+  const validFlat = `(module
+    (func (export "ok") (param $n i32) (result i32)
+      block $outer (result i32)
+        local.get $n
+        i32.const 1
+        i32.add
+      end $outer
+    )
+  )`;
+  const { wasm } = compileWat(validFlat);
+  const { instance } = await WebAssembly.instantiate(wasm);
+  assert.equal(instance.exports.ok(41), 42);
+
+  assert.throws(
+    () =>
+      compileWat(`(module
+        (func (export "bad") (result i32)
+          block $outer (result i32)
+            i32.const 1
+          end $wrong
+        )
+      )`),
+    (err) => err instanceof WatCompileError && /Mismatched `end \$wrong`/.test(err.message)
+  );
+});
+
+test('dom.paint_bar side-effect trace gate catches DOM-only bug even when scalar sum matches', async () => {
+  const domPreset = WAT_PRESETS.find((p) => p.id === 'dom-bridge');
+  assert.ok(domPreset);
+
+  // Clean preset: both scalar sum and full (index, heightPx, band) trace match
+  const cleanCompiled = compileWat(domPreset.wat);
+  const wasmEvents = [];
+  const { instance: cleanInst } = await WebAssembly.instantiate(cleanCompiled.wasm, {
+    dom: {
+      paint_bar(index, heightPx, band) {
+        wasmEvents.push({ index, heightPx, band });
+      },
+    },
+  });
+  const jsEvents = [];
+  const jsSum = runJsReference('dom-bridge', 12, {
+    seed: 7,
+    paintBar(index, heightPx, band) {
+      jsEvents.push({ index, heightPx, band });
+    },
+  });
+  const wasmSum = cleanInst.exports.render_bars(12, 7);
+  assert.equal(wasmSum, jsSum);
+  assert.equal(compareDomTraces(jsEvents, wasmEvents).matched, true);
+
+  // DOM-only bug: scalar sum stays equal, but paint_bar heightPx diverges
+  const domBugWat = injectDomOnlyBug(domPreset.wat);
+  const bugCompiled = compileWat(domBugWat);
+  const bugEvents = [];
+  const { instance: bugInst } = await WebAssembly.instantiate(bugCompiled.wasm, {
+    dom: {
+      paint_bar(index, heightPx, band) {
+        bugEvents.push({ index, heightPx, band });
+      },
+    },
+  });
+  const bugSum = bugInst.exports.render_bars(12, 7);
+  assert.equal(bugSum, jsSum, 'DOM-only bug should preserve scalar return sum');
+  const traceResult = compareDomTraces(jsEvents, bugEvents);
+  assert.equal(traceResult.matched, false, 'Side-effect trace gate must reject DOM-only bug');
+  assert.match(traceResult.firstMismatch || '', /call #0/);
+});
+
+test('batched linear-memory command buffer WAT emits identical bar commands and sum', async () => {
+  const compiled = compileWat(DOM_BATCHED_COMMAND_BUFFER_WAT);
+  const { instance } = await WebAssembly.instantiate(compiled.wasm);
+  const count = 24;
+  const sum = instance.exports.render_bars_batched(count, 7, 0);
+  const view = new Int32Array(instance.exports.memory.buffer, 0, count * 3);
+  const batchedEvents = [];
+  for (let i = 0; i < count; i++) {
+    batchedEvents.push({
+      index: view[i * 3],
+      heightPx: view[i * 3 + 1],
+      band: view[i * 3 + 2],
+    });
+  }
+  const jsEvents = [];
+  const jsSum = runJsReference('dom-bridge', count, {
+    seed: 7,
+    paintBar(index, heightPx, band) {
+      jsEvents.push({ index, heightPx, band });
+    },
+  });
+  assert.equal(sum, jsSum);
+  assert.equal(compareDomTraces(jsEvents, batchedEvents).matched, true);
+});
+
+test('estimateMetrics strips JS comments and injectSemanticBug handles flat syntax', () => {
+  const withoutComment = estimateMetrics('(module\n)', 'export function f() { return 1; }');
+  const withComment = estimateMetrics(
+    '(module ;; comment words here\n)',
+    'export function f() { // comment words here\n return 1; }'
+  );
+  assert.equal(withoutComment.watEstTokens, withComment.watEstTokens);
+  assert.equal(withoutComment.jsEstTokens, withComment.jsEstTokens);
+
+  const flat = '(module (func (export "f") (result i32) i32.const 10))';
+  const mutated = injectSemanticBug(flat);
+  assert.notEqual(mutated, flat);
+  assert.ok(mutated.includes('i32.const 11'));
+
+  const fastPrimes = createFastJsRaceRunner('primes');
+  assert.equal(fastPrimes(100), runJsReference('primes', 100));
 });

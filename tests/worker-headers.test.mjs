@@ -44,11 +44,22 @@ describe('Worker security, caching headers, and endpoints', () => {
       `Unexpected frame-ancestors CSP: ${csp}`
     );
     assert.ok(csp.includes("script-src 'self' 'wasm-unsafe-eval'"));
+    assert.equal(csp.includes("'unsafe-inline'"), false, 'CSP must not allow unsafe-inline');
 
     const html = await res.text();
-    // No inline <script> blocks or inline on*= event handler attributes
+    // No inline <script> blocks, inline on*= attributes, Shadow DOM style blocks, or <svg><text> diagrams
     assert.equal(/<script(?![^>]*\bsrc=)[^>]*>/i.test(html), false, 'Inline <script> is forbidden');
     assert.equal(/\son[a-z]+\s*=/i.test(html), false, 'Inline on*= attribute is forbidden');
+    assert.equal(html.includes('shadowrootmode'), false, 'Declarative Shadow DOM style wrapper should be removed');
+    assert.equal(/<svg[\s\S]*?<text\b/i.test(html), false, 'Static <svg><text> diagrams are forbidden');
+    assert.ok(html.includes('class="diagram-card"'), 'Responsive HTML/CSS diagram card must be present');
+
+    // Every target="_blank" link must include rel="noopener noreferrer"
+    const blankLinks = html.match(/<a\b[^>]*target="_blank"[^>]*>/gi) || [];
+    assert.ok(blankLinks.length > 0);
+    for (const tag of blankLinks) {
+      assert.ok(/rel="[^"]*noopener[^"]*noreferrer[^"]*"/i.test(tag), `Missing rel="noopener noreferrer" on ${tag}`);
+    }
 
     // Editorial flow: live interactive demo precedes developer setup code section
     const demoIdx = html.indexOf('id="live-demo"');
@@ -118,5 +129,56 @@ describe('Worker security, caching headers, and endpoints', () => {
     assert.equal(wasmRes.headers.get('Cache-Control'), 'no-cache');
     const bytes = new Uint8Array(await wasmRes.arrayBuffer());
     assert.deepEqual(Array.from(bytes.slice(0, 4)), [0x00, 0x61, 0x73, 0x6d]);
+  });
+
+  it('handles malformed JSON (400), empty wat (400), oversized payload (413), .wat preset (200), and unknown preset (404)', async () => {
+    const env = makeEnv();
+
+    const badJson = await worker.fetch(
+      new Request('https://zero-js-wat-web.example/api/compile-wat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{not-json',
+      }),
+      env
+    );
+    assert.equal(badJson.status, 400);
+
+    const emptyWat = await worker.fetch(
+      new Request('https://zero-js-wat-web.example/api/compile-wat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ wat: '   ' }),
+      }),
+      env
+    );
+    assert.equal(emptyWat.status, 400);
+
+    const tooBig = await worker.fetch(
+      new Request('https://zero-js-wat-web.example/api/compile-wat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ wat: `(module ${' '.repeat(33 * 1024)})` }),
+      }),
+      env
+    );
+    assert.equal(tooBig.status, 413);
+
+    const watTextRes = await worker.fetch(
+      new Request('https://zero-js-wat-web.example/wasm/preset/primes.wat'),
+      env
+    );
+    assert.equal(watTextRes.status, 200);
+    assert.match(watTextRes.headers.get('Content-Type') || '', /text\/plain/);
+
+    const missingPreset = await worker.fetch(
+      new Request('https://zero-js-wat-web.example/wasm/preset/nonexistent.wasm'),
+      env
+    );
+    assert.equal(missingPreset.status, 404);
+
+    const favRes = await worker.fetch(new Request('https://zero-js-wat-web.example/favicon.svg'), env);
+    assert.equal(favRes.status, 200);
+    assert.equal(favRes.headers.get('X-Frame-Options'), null);
   });
 });

@@ -10,8 +10,8 @@ export interface WasmCompileResult {
   wasm: Uint8Array;
   byteLength: number;
   sections: WasmSectionInfo[];
-  imports: Array<{ module: string; name: string; kind: 'func' | 'memory' | 'global' }>;
-  exports: Array<{ name: string; kind: 'func' | 'memory' | 'global'; index: number }>;
+  imports: Array<{ module: string; name: string; kind: 'func' | 'memory' }>;
+  exports: Array<{ name: string; kind: 'func' | 'memory'; index: number }>;
   compileMs: number;
 }
 

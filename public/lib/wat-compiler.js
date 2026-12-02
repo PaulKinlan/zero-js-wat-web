@@ -522,7 +522,12 @@ export function compileWat(source) {
       }
       const sig = parseSignature(fnType, 1);
       const tIdx = types.length;
-      types.push({ id, params: sig.params.map((p) => p.type), results: sig.results });
+      types.push({
+        id,
+        params: sig.params.map((p) => p.type),
+        paramNames: sig.params.map((p) => p.name),
+        results: sig.results,
+      });
       if (id) typeByName.set(id, tIdx);
     } else if (kind === 'import') {
       if (seenDefined) {
@@ -583,8 +588,30 @@ export function compileWat(source) {
       }
       const sig = parseSignature(field, idx);
       idx = sig.nextIdx;
+      let resolvedParams = sig.params;
       if (typeIndex === null) {
         typeIndex = internType(types, sig.params.map((p) => p.type), sig.results);
+      } else {
+        const refType = types[typeIndex];
+        if (sig.params.length === 0 && sig.results.length === 0) {
+          resolvedParams = refType.params.map((type, paramIdx) => ({
+            name: refType.paramNames?.[paramIdx] ?? null,
+            type,
+          }));
+        } else {
+          const paramsMatch =
+            sig.params.length === refType.params.length &&
+            sig.params.every((p, paramIdx) => p.type === refType.params[paramIdx]);
+          const resultsMatch =
+            sig.results.length === refType.results.length &&
+            sig.results.every((r, resultIdx) => r === refType.results[resultIdx]);
+          if (!paramsMatch || !resultsMatch) {
+            throw new WatCompileError(
+              `Function signature does not match referenced type index ${typeIndex}`,
+              field
+            );
+          }
+        }
       }
 
       const locals = [];
@@ -610,7 +637,7 @@ export function compileWat(source) {
       definedFuncs.push({
         id,
         typeIndex,
-        params: sig.params,
+        params: resolvedParams,
         locals,
         body: field.slice(idx),
         node: field,
@@ -1047,13 +1074,21 @@ function compileFunctionBody(fn, funcMap, totalFuncs) {
         continue;
       }
       if (opName === 'end') {
+        let endLabel = null;
         if (idx < nodes.length && isAtom(nodes[idx]) && nodes[idx].value.startsWith('$')) {
+          endLabel = nodes[idx];
           idx++;
         }
         if (labelStack.length <= 1) {
           throw new WatCompileError('Unexpected `end` outside block/loop/if', node);
         }
-        labelStack.pop();
+        const popped = labelStack.pop();
+        if (endLabel && popped.id !== endLabel.value) {
+          throw new WatCompileError(
+            `Mismatched \`end ${endLabel.value}\` (expected ${popped.id || 'unlabeled block'})`,
+            endLabel
+          );
+        }
         code.push(0x0b);
         continue;
       }

@@ -1,7 +1,48 @@
 /**
- * Presets, JS equivalence oracles, and parameterized Spec-to-WAT synthesizer
+ * Presets, JS equivalence oracles, side-effect trace comparators, batched
+ * linear-memory command buffer WAT, and parameterized Spec-to-WAT templates
  * answering the core questions raised in "WAT the heck?" (aifoc.us/wat-the-heck).
  */
+
+export const DOM_BATCHED_COMMAND_BUFFER_WAT = `(module
+  ;; Batched linear-memory command buffer: writes [index, heightPx, band] i32 triples
+  ;; into linear memory (12 bytes per bar) so JS crosses the boundary once per frame.
+  (memory (export "memory") 1)
+
+  (func (export "render_bars_batched") (param $count i32) (param $seed i32) (param $base_ptr i32) (result i32)
+    (local $i i32)
+    (local $h i32)
+    (local $sum i32)
+    (local $offset i32)
+    (local.set $i (i32.const 0))
+    (local.set $sum (i32.const 0))
+    (block $done
+      (loop $step
+        (br_if $done (i32.ge_s (local.get $i) (local.get $count)))
+        (local.set $h
+          (i32.add
+            (i32.const 16)
+            (i32.rem_u
+              (i32.add
+                (i32.mul (local.get $i) (i32.const 29))
+                (i32.mul (local.get $seed) (i32.const 17))
+              )
+              (i32.const 84)
+            )
+          )
+        )
+        (local.set $offset (i32.add (local.get $base_ptr) (i32.mul (local.get $i) (i32.const 12))))
+        (i32.store (local.get $offset) (local.get $i))
+        (i32.store offset=4 (local.get $offset) (local.get $h))
+        (i32.store offset=8 (local.get $offset) (i32.rem_u (local.get $i) (i32.const 3)))
+        (local.set $sum (i32.add (local.get $sum) (local.get $h)))
+        (local.set $i (i32.add (local.get $i) (i32.const 1)))
+        (br $step)
+      )
+    )
+    (local.get $sum)
+  )
+)`;
 
 export const WAT_PRESETS = [
   {
@@ -475,9 +516,11 @@ export function runJsReference(id, input, config = {}) {
   if (id === 'dom-bridge') {
     const count = Number(input);
     const seed = Number(config?.seed ?? 7);
+    const paintBar = typeof config?.paintBar === 'function' ? config.paintBar : null;
     let sum = 0;
     for (let i = 0; i < count; i++) {
       const h = 16 + (((i * 29 + seed * 17) >>> 0) % 84);
+      if (paintBar) paintBar(i, h, i % 3);
       sum = (sum + h) | 0;
     }
     return sum;
@@ -543,15 +586,160 @@ export function runJsReference(id, input, config = {}) {
   throw new Error(`Unknown reference target: ${id}`);
 }
 
+export function compareDomTraces(expected, actual) {
+  const expectedCount = expected.length;
+  const actualCount = actual.length;
+  const minLen = Math.min(expectedCount, actualCount);
+  for (let i = 0; i < minLen; i++) {
+    const e = expected[i];
+    const a = actual[i];
+    if (e.index !== a.index || e.heightPx !== a.heightPx || e.band !== a.band) {
+      return {
+        matched: false,
+        expectedCount,
+        actualCount,
+        firstMismatch: `call #${i}: expected (${e.index}, ${e.heightPx}, ${e.band}), got (${a.index}, ${a.heightPx}, ${a.band})`,
+      };
+    }
+  }
+  if (expectedCount !== actualCount) {
+    return {
+      matched: false,
+      expectedCount,
+      actualCount,
+      firstMismatch: `call count mismatch: expected ${expectedCount}, got ${actualCount}`,
+    };
+  }
+  return {
+    matched: true,
+    expectedCount,
+    actualCount,
+    firstMismatch: null,
+  };
+}
+
+export function createFastJsRaceRunner(id, config = {}) {
+  if (id === 'primes') {
+    return (limit) => {
+      let count = 0;
+      for (let n = 2; n <= limit; n++) {
+        if (n === 2) {
+          count++;
+          continue;
+        }
+        if ((n & 1) === 0) continue;
+        let prime = true;
+        for (let d = 3; d * d <= n; d += 2) {
+          if (n % d === 0) {
+            prime = false;
+            break;
+          }
+        }
+        if (prime) count++;
+      }
+      return count;
+    };
+  }
+
+  if (id === 'utf8-hash') {
+    return (bytes) => {
+      let hash = -2128831035;
+      for (let i = 0; i < bytes.length; i++) {
+        hash ^= bytes[i];
+        hash = Math.imul(hash, 16777619);
+      }
+      return hash | 0;
+    };
+  }
+
+  if (id === 'dom-bridge') {
+    const seed = Number(config?.seed ?? 7);
+    const paintBar = typeof config?.paintBar === 'function' ? config.paintBar : null;
+    return (count) => {
+      let sum = 0;
+      for (let i = 0; i < count; i++) {
+        const h = 16 + (((i * 29 + seed * 17) >>> 0) % 84);
+        if (paintBar) paintBar(i, h, i % 3);
+        sum = (sum + h) | 0;
+      }
+      return sum;
+    };
+  }
+
+  const alg = id.startsWith('synth-') ? id.slice(6) : id;
+  const factor = clampInt(config?.factor, 1, 97, 7);
+  const modulo = clampInt(config?.modulo, 3, 499, 97);
+
+  if (alg === 'sum-squares') {
+    return (n) => {
+      let acc = 0;
+      for (let i = 1; i <= n; i++) {
+        const term = (i * factor) % modulo;
+        acc = (acc + term * term) | 0;
+      }
+      return acc;
+    };
+  }
+
+  if (alg === 'xor-checksum') {
+    const shift = (factor % 11) + 1;
+    return (n) => {
+      let h = modulo;
+      for (let i = 1; i <= n; i++) {
+        h ^= Math.imul(i, factor);
+        h ^= h << shift;
+        h = (h + modulo) | 0;
+      }
+      return h | 0;
+    };
+  }
+
+  if (alg === 'threshold-count') {
+    const threshold = Math.floor(modulo / 2);
+    return (n) => {
+      let hits = 0;
+      for (let i = 1; i <= n; i++) {
+        if ((i * factor) % modulo < threshold) hits++;
+      }
+      return hits;
+    };
+  }
+
+  if (alg === 'collatz-steps') {
+    return (n) => {
+      let total = 0;
+      for (let i = 1; i <= n; i++) {
+        let x = ((i * factor) % modulo) + 1;
+        while (x > 1) {
+          x = (x & 1) === 0 ? x >> 1 : x * 3 + 1;
+          total++;
+        }
+      }
+      return total;
+    };
+  }
+
+  throw new Error(`Unknown fast JS race target: ${id}`);
+}
+
 export function estimateMetrics(watSource, jsSource) {
   const watBytes = new TextEncoder().encode(watSource).length;
   const jsBytes = new TextEncoder().encode(jsSource).length;
   return {
     watBytes,
-    watEstTokens: estimateTokenCount(watSource),
+    watEstTokens: estimateTokenCount(watSource, 'wat'),
     jsBytes,
-    jsEstTokens: estimateTokenCount(jsSource),
+    jsEstTokens: estimateTokenCount(jsSource, 'js'),
   };
+}
+
+export function injectDomOnlyBug(watSource) {
+  // Corrupt the heightPx argument passed to $paint_bar while keeping the returned $sum unchanged.
+  const callRe = /(\(call\s+\$paint_bar\s*\n?\s*\(local\.get\s+\$i\)\s*\n?\s*)(\(local\.get\s+\$h\))/;
+  if (callRe.test(watSource)) {
+    return watSource.replace(callRe, '$1(i32.add $2 (i32.const 12))');
+  }
+  return injectSemanticBug(watSource);
 }
 
 export function injectSemanticBug(watSource) {
@@ -571,16 +759,28 @@ export function injectSemanticBug(watSource) {
       return `(local.set $${name} (i32.const ${next}))`;
     });
   }
-  return watSource.replace(/\(i32\.const (-?\d+)\)/, (_match, rawNum) => {
+  if (/\(i32\.const (-?\d+)\)/.test(watSource)) {
+    return watSource.replace(/\(i32\.const (-?\d+)\)/, (_match, rawNum) => {
+      const next = (Number.parseInt(rawNum, 10) || 0) + 1;
+      return `(i32.const ${next})`;
+    });
+  }
+  return watSource.replace(/\bi32\.const\s+(-?\d+)/, (_match, rawNum) => {
     const next = (Number.parseInt(rawNum, 10) || 0) + 1;
-    return `(i32.const ${next})`;
+    return `i32.const ${next}`;
   });
 }
 
-function estimateTokenCount(source) {
-  const tokens = source
-    .replace(/;;.*$/gm, '')
-    .match(/[()$]+|[a-zA-Z_.$][a-zA-Z0-9_.$]*|-?\d+(?:\.\d+)?|[^\s]/g);
+function estimateTokenCount(source, lang = 'wat') {
+  let stripped = source;
+  if (lang === 'wat') {
+    stripped = stripped.replace(/;;.*$/gm, '');
+  } else {
+    stripped = stripped
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/\/\/.*$/gm, '');
+  }
+  const tokens = stripped.match(/[()$]+|[a-zA-Z_.$][a-zA-Z0-9_.$]*|-?\d+(?:\.\d+)?|[^\s]/g);
   return tokens ? tokens.length : 0;
 }
 
